@@ -1,6 +1,6 @@
 addon.name    = 'raidroles';
 addon.author  = 'Benthere';
-addon.version = '1.2.0';   -- keep in step with data.VERSION
+addon.version = '1.3.0';   -- keep in step with data.VERSION
 addon.desc    = 'Raid / alliance job sign-up and party assignment: members register the jobs they can play, leaders build the parties and post them.';
 
 require('common');
@@ -10,6 +10,7 @@ local store = require('store');
 local raid  = require('raid');
 local pops  = require('pops');
 local ui    = require('ui');
+local pwidget = require('pops_widget');
 
 local ready = false;      -- the character's file is loaded
 local next_second = 0;
@@ -21,6 +22,8 @@ local function try_ready()
     if store.fights == nil then store.load_fights(); end
     if store.load_char(name) then
         ui.init();
+        pwidget.open_main = function () ui.toggle('pops'); end
+        pwidget.open_roles = function () ui.toggle(); end
         ready = true;
     end
     return ready;
@@ -49,6 +52,7 @@ ashita.events.register('d3d_present', 'raidroles_present', function ()
         pcall(raid.watch);
     end
     ui.render();
+    pwidget.render();
 end);
 
 ashita.events.register('text_in', 'raidroles_text_in', function (e)
@@ -62,7 +66,7 @@ end);
 local function help()
     raid.say('/roles (or /raid, /raidroles)  - open the window.   /roles jobs WHM.B/SCH/RDM BLM/WHM  - jobs best first, .B/.G/.T gear, /subjobs.   /roles reply  - answer the raid check.   /roles me  - your assignment.');
     raid.say('Leader: /roles fight <name>, /roles check, /roles auto, /roles post, /roles nudge, /roles add <name> <jobs>, /roles board, /roles roll.');
-    raid.say('Pop Rolls: /pops (or /roles pops)  - open.   /pops start [sec] | stop | cancel | call | next | back | post [p|l|l2|s|sh] | each <n> | count <name> <n> | add <name> [roll] [spot] | remove <name> | move <name> <spot> | sort | reset | clear | history');
+    raid.say('Pop Rolls: /pops (or /roles pops)  - open.   /pops start [sec] | stop | cancel | call | next | back | post [p|l|l2|s|sh] | each <n> | count <name> <n> | add <name> [roll] [spot] | remove <name> | move <name> <spot> | sort | reset | clear | history | dice [show|hide|open|close]');
 end
 
 --- /pops ... (also /roles pops ...): the Pop Rolls commands. args = the words after 'pops'.
@@ -113,6 +117,15 @@ local function pops_command(args)
         pops.clear(); raid.say('Pop order cleared.');
     elseif sub == 'history' then
         ui.toggle('pophist');
+    elseif sub == 'dice' or sub == 'widget' then
+        local a = (args[2] or ''):lower();
+        local cfg = pops.cfg();
+        if a == 'show' or a == 'on' then pwidget.set_shown(true);
+        elseif a == 'hide' or a == 'off' then pwidget.set_shown(false);
+        elseif a == 'open' or a == 'expand' then cfg.widget_show, cfg.widget_open = true, true; store.save();
+        elseif a == 'close' or a == 'collapse' then cfg.widget_open = false; store.save();
+        else pwidget.toggle(); end
+        raid.say(cfg.widget_show and 'Pop Rolls dice shown (click them for the pop order).' or 'Pop Rolls dice hidden (/pops dice to show them).');
     else
         help();
     end

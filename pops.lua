@@ -32,6 +32,11 @@ local DEFAULTS = {
     auto_post  = false,     -- post the pop order when the rolls close
     call_next  = true,      -- Next also posts who is up
     pops_each  = 1,         -- pops each person gets
+    widget_show  = true,    -- the dice widget is on screen
+    widget_open  = false,   -- the dice widget shows the pop order
+    widget_x     = 40,      -- where the dice widget is (screen pixels)
+    widget_y     = 300,
+    widget_scale = 1,       -- the dice widget's size (its < 100% > box or corner triangle)
 };
 
 --- The saved Pop Rolls data (made, and missing keys filled in, on first use).

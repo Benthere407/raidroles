@@ -348,6 +348,9 @@ function pui.settings()
     vc.label_row('When rolls close', 330);
     if input('##pop_end_msg', buf_end, 330, 'Rolls are closed!', 120) then cfg.end_msg = buf_end[1]; changed = true; end
     vc.note('%d in the opening message becomes the number of seconds. Leave a message empty to post nothing. Lines go out with the delay above.');
+    v = vc.switch_row('popdice', 'Show the dice widget (click it for the pop order)', cfg.widget_show);
+    if v ~= nil then cfg.widget_show = v; changed = true; end
+    vc.note('Drag the dice to move them. Right-click them for Call up, Next, Post order and more.');
     if changed then store.save(); end
 end
 
@@ -359,6 +362,7 @@ function pui.help()
     vc.note('3. Call up posts who is up and who is on deck. Next gives them a pop and posts the next person. Back takes that pop back.');
     vc.note('4. Pops each (- / +) is how many pops everyone gets: the order goes round (fewest pops is up next, top of the order first) until everyone has that many. The - / + in the Pops column change anyone\'s count.');
     vc.note('5. Add someone (roll and spot optional), the arrows move people, x removes them. Pop History keeps the last 25 roll calls.');
+    vc.note('6. The dice widget: click the two dice for the pop order, with the same - / +, arrows and x. The knight beside them opens the Raid Roles window. Drag the dice to move them; right-click for Call up, Next, Post order. Size: the < 100% > box or the corner triangle.');
 end
 
 pui.COMMANDS = {
@@ -370,6 +374,7 @@ pui.COMMANDS = {
     { '/pops add <name> [roll] [spot]', 'add someone' },
     { '/pops remove <name> | move <name> <spot>', 'take out | move' },
     { '/pops sort | reset | clear | history', 'by roll | 0 pops | empty | past roll calls' },
+    { '/pops dice [show|hide|open|close]', 'the dice widget (open / close = its list)' },
 };
 
 --------------------------------------------------------------------------------

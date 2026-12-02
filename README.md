@@ -83,6 +83,19 @@ Job sign-up and party assignment for alliance and party events, in Vanacore-styl
   stay open, pops each, the countdown, first roll only, post the order when rolls close, and the messages.
   Lines go out through the same queue as the rest of the addon (the delay and resend in Settings).
 
+**The dice widget**: two small dice float on screen (Settings > POP ROLLS, or `/pops dice`, to show / hide them).
+
+- **Click** the dice to show or hide the pop order under them (#, name, roll, pops). The person up next has the
+  accent bar.
+- In the list, as on the Pop Rolls page: **−** / **+** change someone's pops, the **arrows** move them up or down,
+  and **x** removes them (while rolls are open, only x).
+- While rolls are open the dice turn gold and tumble, and the list shows the live rolls with the seconds left.
+- The **knight** (sword and shield) beside the dice opens or closes the Raid Roles window.
+- **Drag** the dice to move the widget; it remembers where it was.
+- **Right-click** the dice: Open Pop Rolls, Start / Stop / Cancel rolls, Call up, Next, Back, Post order, Hide the dice.
+- **Size**: the **< 100% >** box at the top (steps of 5%) or the **triangle** in the bottom-right corner to drag,
+  60% to 200%; right-click the triangle for 100%.
+
 Pop Rolls is local to the leader: it is plain chat, not part of the `[RR:...]` messages, so members need nothing.
 
 ## How the addon talks
@@ -132,5 +145,6 @@ top of `raid.lua`.
     /pops count <name> <n>        set someone's pop count
     /pops add <name> [roll] [spot] | remove <name> | move <name> <spot>
     /pops sort | reset | clear | history
+    /pops dice [show|hide|open|close]   the dice widget (open / close = its list)
 
 Saved in `config/addons/raidroles/`: `fights.json` (shared) and `<Character>.json` (jobs, settings, raid, pop rolls).
