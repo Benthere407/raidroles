@@ -19,16 +19,35 @@ Job sign-up and party assignment for alliance and party events, in Vanacore-styl
 2. When a leader runs a raid check, a small window shows your saved jobs: **Send these** or **Edit my jobs**.
    Settings can make this automatic, or ignore checks.
 3. When you join an alliance, the same window asks you to check your jobs are still right.
+   **Send to** picks who gets them: the leader is filled in, or type a name, or **Pick from party** to choose anyone
+   in your party or alliance. The button then reads **Looks good - send to Name**.
+   After sending, the window shows each tell going out, then waits for the leader's addon to confirm it got them
+   all: **Confirmed: Name got all 4 tells**. If some were lost it sends them all once more by itself; if the
+   leader was offline, or never answers (raid board closed, or Raid Roles older than 1.4.0), it says so, with
+   **Send again**. My Jobs shows the result too.
+   Open this window yourself any time: **Send my jobs...** in the sidebar (under My Assignment), `/roles confirm`,
+   or right-click the dice or the knight.
 4. Your assignment pops up (Party 2 - WAR/SAM, Standby #2 or Outside Heal) and warns if you are on a different job
    or subjob. **My Assignment** lists every party, then Standby, Unassigned and Outside Heal. **Got it** tells the leader
-   you are ready. **My Assignment** shows the whole raid.
+   you are ready and shows **Confirmed**; the pop-up stays open until you click **Close**. **My Assignment** shows the whole raid. Open the pop-up yourself with **Assignment pop-up** in the
+   sidebar, `/roles me`, or right-click the dice or the knight.
+   Once you send your jobs, an older assignment is not shown any more: the pop-up and My Assignment say
+   **Standby for Party and Role Assignment** (and how your tells are going) until the leader posts.
 
 ## Leaders
 
 1. **Fights**: saved compositions. Slots take a job and subjob (PLD/WAR), or a role (Tank, Healer, Support, Melee,
    Ranged, Nuker, Any) with or without a subjob. Four ship with the addon: Standard Melee, Magic MB, Ranged MB and
-   Hybrid Ranged/MB Alliance (added once; delete or change them freely). The list scrolls, so keep as many as you like. Each fight has a **Comments** box (strategy, gear, who
+   Hybrid Ranged/MB Alliance (added once; delete or change them freely). Under the parties, **Add party** (up to 3)
+   and **Remove last party**, then the fight's own **Standby**, **Outside Heal** and **Outside Add** slots: change
+   any of them and the fight brings them to the board; **Defaults** puts them back (then using the fight keeps the
+   board's own). The list scrolls, so keep as many as you like. Each fight has a **Comments** box (strategy, gear, who
    pulls) saved with it and shown on the Raid Board. Fights are shared by all your characters.
+   Tick **Favorite** next to a fight's name to give it its own **Start** button on the Raid Board. With no raid
+   running, the Raid Board has a drop-down of every fight (favorites marked *) and **Start raid**, then the favorites.
+   Starting a raid does not sign you up: like everyone, you confirm your jobs when the raid check goes out (it
+   opens your own prompt; Settings can answer it for you), get your assignment when you post, and click **Got it**
+   (your row on the board then shows Confirmed).
 2. **Raid Board**: start a raid with a fight, then **Raid check ALL**. **Raid check: Not Received / Not Confirmed**
    asks only who is missing: before the post, alliance members who have not sent their jobs; after it, whoever did
    not get their assignment (offline or zoning) or has not confirmed it (tells it again). Auto assign refills the board as answers come in;
@@ -37,16 +56,64 @@ Job sign-up and party assignment for alliance and party events, in Vanacore-styl
    slot to someone without its subjob when nobody else fits (that subjob is outlined in red). Click a slot's subjob
    to change it. Lock a slot so auto-fill leaves it. Each slot shows the member's current job/subjob
    and alliance party.
-3. The board shows two sections per row: Party 1 | Party 2, Party 3 | **Outside Heal**, Standby 1-6 | Standby 7-12
-   (standby holds 12, in order). Outside Heal is for healers
-   outside the alliance: 2 Healer slots by default, filled after the parties). A member's name is green when they
+3. The board shows two sections per row: Party 1 | Party 2, Party 3 | **Outside Heal**, **Standby** | **Outside Add**
+   (standby holds 6, in order). Outside Heal is for healers
+   outside the alliance (2 Healer slots by default, filled after the parties). **Outside Add** is a group of 6 outside
+   the alliance: its slots start unused, so pick a job for each slot you want filled. Auto-fill goes parties, outside
+   heal, outside add, then standby, and members placed there are told "Outside Add". A member's name is green when they
    are in the alliance on the right job, red on the wrong one; hover it for details. The board always shows **3 parties**, then **Standby**: a party of 6 slots (Any job by default) filled after the
    parties, posted with the assignments, and each standby member is told their number and job. Under it,
    **Unassigned Role** lists everyone registered with no slot: send them **To standby** or **Sit out**.
 4. **Roll Call**: everyone registered or in the alliance: who registered (addon, tell, by hand) and who has not.
    **Nudge** tells the ones who have not. Sit someone out, add someone by hand, or re-send an assignment.
+   **Send to** (beside **Roll call**) picks where the raid check goes: any one or more of **Party/Alliance**,
+   **Linkshell**, **Linkshell 2** and **Tell list** (click each to turn it on or off; the ones on show a **+**).
+   Each channel gets one line, and the tell list a tell to each checked name on it (one every 2.5 s). The tells are not
+   shown in chat: just **Raid check tells sending**, then, when the list is done, **all N tells received**, or who
+   did not get theirs (offline or zoning). Those are sent once more after the list, and the last line says
+   who still did not get it. With Tell list on, Roll Call shows which saved list is in use (click it to pick
+   another), how many names are checked, and **+ Tell list**, which opens **Tell Lists** (also in the sidebar under
+   Roll Call). There: keep as many names as you like, each with a check box (only checked names are told); add
+   several names at once, **+ Alliance** or **+ Saved sign-ups**; search; **Check all / Uncheck all** (or just the
+   names shown when searching), **Check alliance** (only who is in your alliance now), **Remove unchecked**, **Clear**.
+   Save lists by name: **New list**, **Save as copy** (with its check marks), **Rename**, **Delete list**. Lists are
+   saved per character; the single list from before becomes **My list**, everyone checked.
+   Assignments go where Raid Board picks (beside Post assignments).
+   **Saved Sign-ups** at the bottom keeps everyone who has ever sent you their jobs, newest first, across raids.
+   A new sign-up from someone replaces their old one and moves them to the top (green **NEW** for 5 minutes).
+   People in the current raid show **in this raid**; anyone else has **Add to raid** to bring them in without
+   signing up again. **Forget** deletes one.
 5. **Post assignments**: one line per party in chat, plus a tell to each member (Settings: no-addon only,
-   everyone, or off).
+   everyone, or off). The buttons beside it pick where it goes: any one or more of **Party/Alliance**, **Linkshell**,
+   **Linkshell 2** (every line goes to each) and **Tells**. With **Tells** on, everyone with a slot is told their
+   assignment; **Tells** alone posts nothing in chat (members then see only their own party, not the whole raid).
+   The assignment and party leader tells are not shown in your chat either: **Assignment tells sending**, then
+   **all N received**, or who did not get theirs; those are sent once more after the rest, and the last line says
+   who still did not get it (they also show **Not received** on the board).
+   After the post, a box beside the raid check buttons says **Posted: no changes since**, or turns red with
+   **Changed since posted: N** when the board changed (someone moved, a new job or subjob, taken off, a new party
+   leader; hover it for the list). **Post changes** then tells only those people their new assignment (someone
+   taken off is told so) and re-sends the party leader tells of the parties that changed: nothing goes to chat.
+   **Post assignments** still sends the whole board. **Roll call** (Roll Call), **Raid check ALL** and **Post assignments**
+   first open a small window showing where it goes and who gets a tell (names, and about how long the tells take):
+   **Send** or **Cancel**. (`/roles check` and `/roles post` send straight away.)
+6. **Party leaders**: the small box before a slot number on the Raid Board makes that member the party leader (one
+   per party, outside heal and outside add; not standby). When you post, the leader gets a tell listing who to
+   invite, and everyone else in that party gets a tell that the leader will invite them. Their assignment pop-up
+   and My Assignment show it too: the leader sees everyone to invite with their job, the others see who their
+   party leader is (or that none was picked).
+   The party leader gets an **Invite** button by each name and **Invite all** (`/pcmd add`, one every couple of
+   seconds); anyone already in their party shows **in your party** instead. Someone in another party of the
+   alliance gets **Ask to leave** (a tell asking them to drop their party), and **Invite all** sends them that tell.
+   Anyone outside the alliance is looked up quietly on the game's search server (what `/sea` shows, with no chat
+   line or window; about once a minute while the list is open): their row says **in a party**, **leads a party**,
+   **online, no party** or **offline**. **Invite** and **Invite all** check again first: anyone in a party gets the
+   leave-party tell instead, offline players are skipped, the rest are invited (if the look-up fails, they are
+   invited anyway). `/roles sea <name>` shows one look-up in chat. The mark follows the person; it clears if they leave that party.
+7. **Ending a raid**: **End raid** on the Raid Board asks **End and tell members** (each signed-up member gets a
+   tell that clears their assignment pop-up, My Assignment and raid check) or **End quietly** (only your side).
+   Either way your own assignment of that raid goes too. `/roles end` tells the members (with no raid running, it
+   clears your saved assignment instead). An assignment left over from an old raid has a **Clear** button on My Assignment.
 
 ## Zerg (leader)
 
@@ -90,7 +157,9 @@ Job sign-up and party assignment for alliance and party events, in Vanacore-styl
 - In the list, as on the Pop Rolls page: **−** / **+** change someone's pops, the **arrows** move them up or down,
   and **x** removes them (while rolls are open, only x).
 - While rolls are open the dice turn gold and tumble, and the list shows the live rolls with the seconds left.
-- The **knight** (sword and shield) beside the dice opens or closes the Raid Roles window.
+- The **knight** (sword and shield) beside the dice opens or closes the Raid Roles window. Right-click either one
+  for the menu, which also opens **Send my jobs** (the raid check window) and **My assignment** (the assignment
+  window).
 - **Drag** the dice to move the widget; it remembers where it was.
 - **Right-click** the dice: Open Pop Rolls, Start / Stop / Cancel rolls, Call up, Next, Back, Post order, Hide the dice.
 - **Size**: the **< 100% >** box at the top (steps of 5%) or the **triangle** in the bottom-right corner to drag,
@@ -106,8 +175,11 @@ Everything goes through ordinary chat, so it needs no server support and works f
 |---|---|---|
 | Leader | everyone | `[RR:ZRG]` zerg plan, `[RR:POLL:...]` raid check, `[RR:POST]` + `[RR:ASG]` per party + `[RR:SBY]` standby: in party/alliance chat, linkshell or linkshell 2 (Settings) |
 | Member | leader | `[RR:REG]` jobs, `[RR:ACK]` ready: by tell (hidden from the chat log) |
-| Leader | member | `[RR:YOU]` their assignment, `[RR:STB]` their standby number, and nudges: by tell |
+| Leader | member | `[RR:END]` the raid is over: clear its assignment (1.4.0), `[RR:OUT]` you were taken off the board after the post (1.4.0), `[RR:GOT]` how many of their `[RR:REG]` tells arrived (1.4.0), `[RR:LDR]` who leads their party and who to invite (1.4.0), `[RR:YOU]` their assignment, `[RR:STB]` their standby number, and nudges: by tell |
 | No-addon player | leader | `!rr WHM.B/SCH/RDM BLM.G/WHM` to sign up (.B .G .T = BIS GOOD TEMU, subjobs after slashes), `!rr` for their assignment, `!rr help` for the format (the leader's addon answers by tell: a chat bot). All of these also work in party chat. |
+
+Settings > **DEBUG** > *Show every tell and chat line* (off by default) hides nothing: every protocol tell, its echo
+and the game's "tell not received" lines show in chat. The addon still reads them as usual.
 
 Party chat reaches the whole alliance once it is formed; before that, use a linkshell everyone shares. Lines are
 sent one every 2.5 s (Settings, 1.5 s at least): the game refuses chat sent faster ("...A command error
@@ -115,7 +187,7 @@ occurred.") and the addon sends a refused line again. Posting a full raid with t
 Tells longer than 128 characters are cut off, so the addon's lines stay under 120.
 
 Warnings for the leader: posting to party chat while not in a party (reaches nobody) or not yet in an alliance
-(reaches only your party); and a member who was offline or zoning when told shows "Tell not received" on the
+(reaches only your party); and a member who was offline or zoning when told shows "Not received" on the
 Raid Board.
 
 ## Mixed versions
@@ -131,11 +203,13 @@ top of `raid.lua`.
 
     /roles jobs WHM.B/SCH/RDM BLM/WHM   your jobs (best first), gear and subjobs
     /roles reply                 answer the last raid check
-    /roles me                    your assignment
+    /roles confirm               open the raid check window (send your jobs to a leader)
+    /roles me                    your assignment (opens its window)
     /roles fight <name>          leader: start (or switch) the raid to a saved fight
     /roles check | auto | post | nudge | end
     /roles add <name> WHM.B/SCH ...   leader: register someone by hand
     /roles board | roll
+    /roles sea <name>            look a player up on the search server (online, in a party)
 
     /pops  (or /roles pops)       open Pop Rolls
     /pops start [sec] | stop | cancel

@@ -3,8 +3,8 @@ raidroles - the Pop Rolls dice widget: two small dice that float on screen.
 
     click the dice        show / hide the pop order under it (#, name, roll, pops)
     drag the dice         move it (it remembers where)
-    the knight            opens / closes the Raid Roles window
-    right-click the dice  Open Pop Rolls, Call up, Next, Post order, Hide the dice
+    the knight            opens / closes the Raid Roles window (right-click: the same menu as the dice)
+    right-click the dice  Open Pop Rolls, Open Raid Roles, Send my jobs, My assignment, Call up, Next, Post order, Hide the dice
     in the list           - / + pops, arrows to move up / down, x to remove (as in the window)
     the corner triangle   drag to make the widget bigger or smaller (right-click it: back to 100%)
     < 100% > at the top   the same, in steps of 5% (as on the Raid Roles window)
@@ -119,6 +119,9 @@ local function menu()
     if not imgui.BeginPopup('##rcw_menu') then return; end
     local o = pops.data().order;
     if imgui.MenuItem('Open Pop Rolls') then widget.open_main(); end
+    if imgui.MenuItem('Open Raid Roles') then widget.open_roles(); end
+    if imgui.MenuItem('Send my jobs...') then widget.open_prompt(); end
+    if imgui.MenuItem('My assignment') then widget.open_banner(); end
     imgui.Separator();
     if pops.session then
         if imgui.MenuItem('Stop rolls (keep them)') then pops.close(false); end
@@ -410,8 +413,9 @@ local function knight()
         if hov then dl:AddRectFilled({ x, y }, { x + W(DICE_H), y + W(DICE_H) }, vc.u32({ 1, 1, 1, 0.07 }), W(5)); end
         draw_knight(dl, x, y, C.acc, hov);
     end);
-    if hov then imgui.SetTooltip('Open Raid Roles'); end
+    if hov then imgui.SetTooltip('Open Raid Roles\nRight-click for more'); end
     if clicked then widget.open_roles(); end
+    if imgui.IsItemClicked(1) then imgui.OpenPopup('##rcw_menu'); end
 end
 
 local function body()
@@ -487,5 +491,7 @@ end
 
 widget.open_main  = function () end;   -- set by raidroles.lua (opens the Pop Rolls page)
 widget.open_roles = function () end;   -- set by raidroles.lua (opens / closes the Raid Roles window)
+widget.open_prompt = function () end;  -- set by raidroles.lua (opens the raid check window: send my jobs)
+widget.open_banner = function () end;  -- set by raidroles.lua (opens the assignment window)
 
 return widget;

@@ -21,6 +21,10 @@ local ui = {};
 
 local win  = vc.new_state('jobs');
 local pwin = vc.new_state('main');   -- raid check prompt
+local send_to, send_for = { '' }, nil;   -- the prompt's "Send to" name, and the check it was filled in for
+local manual = nil;                      -- the prompt opened by hand (/roles confirm): { manual, leader, id }; a real check comes first
+local watching = false;                  -- the prompt shows the send's progress until the leader confirms it
+local send_status_line;                  -- (defined with the prompt; My Jobs uses it too)
 local awin = vc.new_state('main');   -- assignment banner
 ui.win = win;
 
@@ -88,6 +92,133 @@ local function fixed_list(id, h, fn, always_scroll)
     imgui.EndChild();
     imgui.PopStyleVar(3);
     imgui.PopStyleColor(3);
+end
+
+--- A row of on/off buttons, framed as one group (the ones on show a +). set: { key = true };
+--- toggle(key) returns false when it would leave none on.
+local function chan_toggles(id, opts, set, toggle, what)
+    local gx, gy = vc.screen_pos();
+    for i, op in ipairs(opts) do
+        if i > 1 then imgui.SameLine(0, 0); end
+        local on = set[op[1]] == true;
+        imgui.PushStyleColor(ImGuiCol_Button, on and C.seg or C.field);
+        imgui.PushStyleColor(ImGuiCol_Text, on and C.text or C.dim);
+        local clicked = imgui.Button((on and '+ ' or '') .. op[2] .. '##' .. id .. i);
+        imgui.PopStyleColor(2);
+        if clicked and not toggle(op[1]) then raid.warn(('Pick at least one place for the %s to go.'):format(what)); end
+        tip(on and ('On: the %s goes here. Click to turn it off.'):format(what) or ('Off. Click to send the %s here too.'):format(what));
+    end
+    pcall(function()
+        local x1, y1 = vc.xy(imgui.GetItemRectMax());
+        imgui.GetWindowDrawList():AddRect({ gx - 1, gy - 1 }, { x1 + 1, y1 + 1 }, vc.u32(C.line), z(6), 0, 1);
+    end);
+end
+local POST_OPTS = { { 'p', 'Party/Alliance' }, { 'l', 'Linkshell' }, { 'l2', 'Linkshell 2' }, { 'tells', 'Tells' } };
+local CALL_OPTS = { { 'p', 'Party/Alliance' }, { 'l', 'Linkshell' }, { 'l2', 'Linkshell 2' }, { 'tells', 'Tell list' } };
+
+--- Raid check and Post assignments first show where they go and who gets a tell: Send or Cancel.
+local confirm_kind = nil;   -- 'poll' | 'post'
+local function ask_send(kind)
+    confirm_kind = kind;
+    imgui.OpenPopup('##rr_send_ok');
+end
+
+local function wrapped(col, text)
+    pcall(imgui.PushTextWrapPos, z(470));
+    imgui.TextColored(col, text);
+    pcall(imgui.PopTextWrapPos);
+end
+
+local function names_line(names)
+    if #names <= 40 then return table.concat(names, ', '); end
+    local first = {};
+    for i = 1, 40 do first[i] = names[i]; end
+    return table.concat(first, ', ') .. (', and %d more'):format(#names - 40);
+end
+
+local function send_confirm_popup()
+    if not imgui.BeginPopup('##rr_send_ok') then return; end
+    vc.safe(function()
+        local gap = math.max(raid.MIN_GAP, tonumber(store.me.cfg.delay) or 2.5);
+        local ok_label, go = nil, nil;
+        if confirm_kind == 'poll' then
+            local plan = raid.poll_plan();
+            imgui.TextColored(C.text, 'Send the raid check?');
+            imgui.Dummy({ 1, z(4) });
+            imgui.TextColored(C.dim, 'Chat:');
+            imgui.SameLine();
+            wrapped(#plan.chans > 0 and C.acc or C.mute, #plan.chans > 0 and (table.concat(plan.chans, ', ') .. '  (one line each)') or 'none');
+            if plan.tell_on then
+                imgui.TextColored(C.dim, ('Tells, list %s:'):format(plan.list));
+                imgui.SameLine();
+                if #plan.tells == 0 then
+                    imgui.TextColored(C.bad, 'no one checked: no tells go out');
+                else
+                    imgui.TextColored(C.acc, ('%d  (about %d s)'):format(#plan.tells, math.ceil(#plan.tells * gap)));
+                    wrapped(C.text, names_line(plan.tells));
+                end
+            else
+                imgui.TextColored(C.dim, 'Tells:');
+                imgui.SameLine();
+                imgui.TextColored(C.mute, 'none (Tell list is off)');
+            end
+            ok_label, go = 'Send raid check', raid.poll;
+        elseif confirm_kind == 'changes' then
+            local ch = raid.changes();
+            if #ch == 0 then imgui.CloseCurrentPopup(); return; end
+            imgui.TextColored(C.text, ('Post the changes? %d %s told by tell (nothing in chat):'):format(#ch, #ch == 1 and 'person is' or 'people are'));
+            imgui.Dummy({ 1, z(4) });
+            local shown = 0;
+            for _, c in ipairs(ch) do
+                shown = shown + 1;
+                if shown > 25 then imgui.TextColored(C.mute, ('  and %d more'):format(#ch - 25)); break; end
+                imgui.TextColored(c.me and C.acc or C.text, '  ' .. c.name);
+                imgui.SameLine(z(120));
+                wrapped(C.dim, c.what .. (c.me and '  (you: your own pop-up updates, no tell)' or ''));
+            end
+            imgui.TextColored(C.mute, ('About %d s, plus the party leader tells of the parties that changed.'):format(math.ceil(#ch * gap)));
+            ok_label, go = 'Post changes', raid.post_changes;
+        else
+            local plan = raid.post_plan();
+            if plan == nil then imgui.CloseCurrentPopup(); return; end
+            imgui.TextColored(C.text, 'Post the assignments?');
+            imgui.Dummy({ 1, z(4) });
+            imgui.TextColored(C.dim, 'Chat:');
+            imgui.SameLine();
+            if #plan.chans > 0 then
+                wrapped(C.acc, ('%s  (%d line%s each)'):format(table.concat(plan.chans, ', '), plan.lines, plan.lines == 1 and '' or 's'));
+            else
+                imgui.TextColored(C.mute, 'none (tells only)');
+            end
+            local MODE = { off = 'off', nonaddon = 'no-addon only', all = 'everyone', tells = 'everyone: Tells is on' };
+            imgui.TextColored(C.dim, ('Assignment tells (%s):'):format(MODE[plan.mode] or tostring(plan.mode)));
+            imgui.SameLine();
+            if #plan.tells == 0 then
+                imgui.TextColored(C.mute, 'none');
+            else
+                imgui.TextColored(C.acc, tostring(#plan.tells));
+                wrapped(C.text, names_line(plan.tells));
+            end
+            local nlead = 0;
+            if #plan.leads > 0 then
+                imgui.TextColored(C.dim, 'Party leader tells:');
+                for _, l in ipairs(plan.leads) do
+                    wrapped(C.text, ('  %s leads %s: told to invite %d; they are told %s invites them'):format(l.name, l.title, l.n, l.name));
+                    nlead = nlead + 1 + l.n;
+                end
+            end
+            local total = #plan.tells + nlead;
+            if total > 0 then
+                imgui.TextColored(C.mute, ('%d tell%s in all, about %d s after the chat lines.'):format(total, total == 1 and '' or 's', math.ceil(total * gap)));
+            end
+            ok_label, go = 'Post assignments', raid.post;
+        end
+        imgui.Dummy({ 1, z(6) });
+        if vc.button(ok_label .. '##sendok', 'primary') then go(); imgui.CloseCurrentPopup(); end
+        imgui.SameLine();
+        if vc.button('Cancel##sendno') then imgui.CloseCurrentPopup(); end
+    end);
+    imgui.EndPopup();
 end
 
 local function multiline(id, buf, h, size)
@@ -166,7 +297,7 @@ local function member_picker(id, p, s, w, col)
         if #fit == 0 then imgui.TextColored(C.mute, '  nobody registered'); end
         for _, f in ipairs(fit) do
             local wp = raid.slot_of(f.name);
-            local where = (wp == data.SB and '  (standby)') or (wp == data.OH and '  (outside heal)') or (wp and ('  (in P%d)'):format(wp)) or '  (unassigned)';
+            local where = (wp == data.SB and '  (standby)') or (wp == data.OH and '  (outside heal)') or (wp == data.OA and '  (outside add)') or (wp and ('  (in P%d)'):format(wp)) or '  (unassigned)';
             local g = data.gear_label(data.gear_of(f.m, f.job));
             local subs = data.subs_of(f.m, f.job);
             local txt = ('%s  -  %s%s%s%s'):format(f.name, f.job, g ~= '' and (' ' .. g) or '',
@@ -196,7 +327,7 @@ end
 local sel_job = nil;   -- the job whose subjobs are being picked on My Jobs
 
 local function changed()
-    if raid.get() then raid.add_self(); end
+    raid.refresh_self();   -- only if you are signed up on your own board already
     store.save();
 end
 
@@ -341,7 +472,7 @@ local function send_bar()
     imgui.SameLine();
     if vc.button('Send to raid leader##sendl', 'primary') then
         local id = (known and raid.cap(buf_leader[1]) == known) and known_id or nil;
-        raid.send_jobs(buf_leader[1], id);
+        if raid.send_jobs(buf_leader[1], id) then ui.watch_send(); end
     end
     tip('Tells the leader your jobs, gear and subjobs. Their addon adds you to their raid.');
     imgui.SameLine();
@@ -489,7 +620,19 @@ local function page_jobs()
         if vc.button('Send my jobs to ' .. p.leader, 'primary') then raid.reply(p); end
     else
         local lr = store.me.last_reply;
-        if lr then imgui.TextColored(C.dim, ('Last sent to %s (raid %s).'):format(lr.leader, lr.id)); end
+        local txt, col = send_status_line();
+        if txt then
+            pcall(imgui.PushTextWrapPos, 0);
+            imgui.TextColored(col, txt);
+            pcall(imgui.PopTextWrapPos);
+        elseif lr then
+            if lr.confirmed then
+                imgui.TextColored(C.good, ('Last sent to %s (raid %s): confirmed, all %d tells received  -  %s.'):format(
+                    lr.leader, lr.id, tonumber(lr.n) or 0, os.date('%m/%d %H:%M', lr.confirmed)));
+            else
+                imgui.TextColored(C.dim, ('Last sent to %s (raid %s): not confirmed.'):format(lr.leader, lr.id));
+            end
+        end
         vc.note('Your jobs are saved for this character. When a leader runs a raid check you will be asked to confirm them (Settings can make it automatic).');
     end
 end
@@ -500,6 +643,8 @@ local function my_role(m)
         return ('STANDBY  #%d'):format(m.standby), true;
     elseif m.party == data.OH then
         return 'OUTSIDE HEAL', true;
+    elseif m.party == data.OA then
+        return 'OUTSIDE ADD', true;
     elseif m.party then
         return ('PARTY %d'):format(m.party), true;
     elseif m.unassigned_me then
@@ -531,15 +676,136 @@ local function member_rows(members, first)
 end
 
 local zerg_card;   -- (defined with the Zerg page, below)
+--- My party's leader, and the others posted in my party (not me): lead (or nil), { { name, job, sub } }.
+--- The leader's own copy gets no tell from itself, so it reads its own raid board.
+local function my_party_lead(m)
+    local me = raid.my_name();
+    local lead = m.party_leader;
+    if lead == '' then lead = nil; end
+    local r = raid.get();
+    if lead == nil and r and r.id == m.id and m.party and raid.can_lead(m.party) then
+        lead = raid.party_leader(m.party);
+    end
+    local members = {};
+    local party = m.party and m.parties and m.parties[tostring(m.party)];
+    if party then
+        for _, x in ipairs(party.members or {}) do
+            if (x.name or '') ~= '' and x.name ~= me then members[#members + 1] = x; end
+        end
+    end
+    if #members == 0 and type(m.invite) == 'table' then
+        for _, n in ipairs(m.invite) do members[#members + 1] = { name = n, job = '', sub = '' }; end
+    end
+    return lead, members;
+end
+
+--- The party leader lines: the leader sees who to invite (name and job); everyone else, who leads.
+local function draw_party_lead(m)
+    if m.party == nil or not raid.can_lead(m.party) then return; end   -- standby: no party leader
+    local me = raid.my_name();
+    local lead, members = my_party_lead(m);
+    if lead and lead == me then
+        imgui.TextColored(C.gold, #members > 0 and ('You are the party leader: invite these %d'):format(#members)
+            or 'You are the party leader (no one else in your party yet)');
+        local x0 = imgui.GetCursorPosX();
+        -- who is already in your party (same party of the alliance) needs no invite
+        local ally = raid.alliance();
+        local mine = ally[me] and ally[me].block or nil;
+        local todo, busy = {}, {};   -- to invite; in another party of the alliance (asked to leave it first)
+        local where = (m.label and m.label ~= '') and ('Party %d (%s)'):format(m.party, m.label) or ('Party ' .. tostring(m.party));
+        for _, x in ipairs(members) do
+            local a = ally[x.name];
+            local here = a ~= nil and mine ~= nil and a.block == mine;
+            local other = a ~= nil and mine ~= nil and a.block ~= mine;
+            -- not in the alliance: the search server says if they are in a party (looked up quietly)
+            local sr, looking;
+            if not here and not other then
+                raid.sea_check({ x.name });
+                sr, looking = raid.sea_result(x.name);
+            end
+            imgui.SetCursorPosX(x0 + z(12));
+            pcall(imgui.AlignTextToFramePadding);
+            imgui.TextColored(here and C.good or C.text, x.name);
+            if (x.job or '') ~= '' then
+                imgui.SameLine(x0 + z(120));
+                imgui.TextColored(C.dim, x.job .. (((x.sub or '') ~= '') and ('/' .. x.sub) or ''));
+            end
+            imgui.SameLine(x0 + z(200));
+            if not here and not other then
+                local words, col = raid.sea_words(sr);
+                if looking and sr == nil then words, col = 'checking...', 'dim'; end
+                imgui.TextColored(C[col] or C.dim, words);
+                tip('From the search server (like /sea, but quiet): checked about once a minute');
+                imgui.SameLine(x0 + z(320));
+            end
+            if here then
+                imgui.TextColored(C.good, 'in your party');
+            elseif other then
+                busy[#busy + 1] = x.name;
+                if vc.button('Ask to leave##lv' .. x.name) then raid.ask_leave({ x.name }, where); end
+                tip(('%s is in party %d of the alliance: this tells them to leave it, then Invite them'):format(x.name, a.block or 0));
+                imgui.SameLine();
+                if vc.button('Invite##inv' .. x.name) then raid.invite({ x.name }); end
+                tip('Invites ' .. x.name .. ' (works once they have left their party)');
+            elseif sr and sr.state == 'online' and sr.party then
+                todo[#todo + 1] = x.name;
+                if vc.button('Ask to leave##lv' .. x.name) then raid.ask_leave({ x.name }, where); end
+                tip(x.name .. ' is in a party: this tells them to leave it, then Invite them');
+                imgui.SameLine();
+                if vc.button('Invite##inv' .. x.name) then raid.invite({ x.name }); end
+                tip('Invites ' .. x.name .. ' (works once they have left their party)');
+            else
+                todo[#todo + 1] = x.name;
+                if vc.button('Invite##inv' .. x.name) then raid.invite_checked({ x.name }, where); end
+                tip('Checks ' .. x.name .. ' on the search server, then invites them (in a party: tells them to leave it instead)');
+            end
+        end
+        if #todo + #busy > 0 then
+            imgui.SetCursorPosX(x0 + z(12));
+            if vc.button(('Invite all (%d)##invall'):format(#todo + #busy), 'primary') then
+                if #busy > 0 then raid.ask_leave(busy, where); end
+                if #todo > 0 then raid.invite_checked(todo, where); end
+            end
+            tip((#todo > 0 and ('Checks each on the search server: in a party = told to leave it, offline = skipped, the rest invited:\n' .. table.concat(todo, ', ')) or '')
+                .. (#busy > 0 and ((#todo > 0 and '\n' or '') .. 'Tells these to leave their party first (then Invite them):\n' .. table.concat(busy, ', ')) or ''));
+        end
+    elseif lead then
+        imgui.TextColored(C.acc, ('Your party leader: %s (they will invite you)'):format(lead));
+    else
+        imgui.TextColored(C.mute, 'No party leader picked for your party.');
+    end
+end
+
+--- Jobs sent and nothing posted back yet: the old assignment is not shown, just this.
+local function draw_waiting(w, size)
+    big('Standby for Party and Role Assignment', C.gold, size or 22);
+    imgui.TextColored(C.dim, w.leader and ('Your jobs went to %s. Your party and job show here when they post assignments.'):format(w.leader)
+        or 'Your jobs are sent. Your party and job show here when the leader posts assignments.');
+    if send_status_line then
+        local txt, col = send_status_line();
+        if txt then imgui.TextColored(col or C.mute, txt); end
+    end
+end
+
 local function page_mine()
     vc.title('My Assignment');
     local m = raid.mine();
     if zerg_card then zerg_card(); end
+    local w = raid.waiting();
+    if w then
+        draw_waiting(w, 26);
+        if vc.button('Clear##clrwait') then raid.clear_mine(); end
+        tip('Stops waiting for the post from this leader (for a raid that is over)');
+        return;
+    end
     if m == nil or m.id == nil then
         vc.note('No assignment yet. When your leader posts assignments it shows up here (and pops up, if Settings allow).');
         return;
     end
     imgui.TextColored(C.dim, ('%s  -  leader %s'):format(m.fight or 'Raid', m.leader or '?'));
+    imgui.SameLine();
+    if vc.button('Clear##clrmine') then raid.clear_mine(); return; end
+    tip('Forgets this assignment (for a raid that is over)');
     local head, has_job = my_role(m);
     if head == nil then
         vc.note('Assignments are out, but you are not in them yet. Ask the leader, or /tell them !rr to check.');
@@ -548,9 +814,11 @@ local function page_mine()
         vc.note('You are registered but have no role in this raid yet. Stay close: the leader may still place you.');
     else
         big(('%s  -  %s'):format(head, data.job_sub(m.job or '?', m.sub)), C.gold, 30);
-        if m.label and m.label ~= '' and not m.standby and m.party ~= data.OH then imgui.TextColored(C.teal, m.label); end
+        if m.label and m.label ~= '' and not m.standby and m.party ~= data.OH and m.party ~= data.OA then imgui.TextColored(C.teal, m.label); end
         if m.standby then vc.note('You are on standby: stay ready on that job. The leader will call you in if a slot opens.'); end
         if m.party == data.OH then vc.note('You heal from outside the alliance: do not join a party.'); end
+        if m.party == data.OA then vc.note('You are in the outside add group: do not join the alliance.'); end
+        draw_party_lead(m);
         vc.stat('Main job', m.job or '?', C.gold, 90);
         vc.stat('Sub job', (m.sub or '') ~= '' and m.sub or 'your choice', (m.sub or '') ~= '' and C.teal or C.mute, 90);
         local cur, cur_sub = raid.my_job(), raid.my_sub();
@@ -567,7 +835,7 @@ local function page_mine()
     end
 
     -- the raid two sections to a row, as on the Raid Board:
-    -- Party 1 | Party 2, Party 3 | Outside Heal, Standby 1-6 | Standby 7-12, then Unassigned
+    -- Party 1 | Party 2, Party 3 | Outside Heal, Standby | Outside Add, then Unassigned
     local parties = m.parties or {};
     local gap = z(14);
     local colw = math.floor((vc.avail_w() - gap) / 2);
@@ -596,13 +864,14 @@ local function page_mine()
         local party = parties[tostring(p)];
         local members = party and party.members or {};
         if p == data.OH then return box('oh', 'OUTSIDE HEAL', members, 1); end
+        if p == data.OA then return box('oa', 'OUTSIDE ADD', members, 1); end
         return box('p' .. p, ('PARTY %d  %s'):format(p, ((party and party.label) or ''):upper()), members, 1);
     end
     local sb = parties[tostring(data.SB)];
     local sbm = sb and sb.members or {};
     party_box(1); imgui.SameLine(0, gap); party_box(2);
     party_box(3); imgui.SameLine(0, gap); party_box(data.OH);
-    box('sb1', 'STANDBY  1-6', sbm, 1); imgui.SameLine(0, gap); box('sb2', 'STANDBY  7-12', sbm, 7);
+    box('sb1', 'STANDBY', sbm, 1); imgui.SameLine(0, gap); party_box(data.OA);
 
     local un = m.unassigned or {};
     vc.section('UNASSIGNED', ('%d'):format(#un));
@@ -617,14 +886,51 @@ end
 --------------------------------------------------------------------------------
 -- Leader pages
 --------------------------------------------------------------------------------
+local sel_start = 1;   -- the fight picked in the drop-down
+
 local function start_picker()
+    local fights = store.fights;
     vc.note('Pick a fight to start a raid. You can change the composition on the board, and save it on Fights.');
-    for i, f in ipairs(store.fights) do
-        if vc.button(('Start: %s##st%d'):format(f.name, i), i == 1 and 'primary' or nil) then
-            raid.start(f, false);
-            win.page = 'board';
+    if #fights == 0 then
+        imgui.TextColored(C.mute, 'No fights saved yet.');
+        if vc.button('Open Fights##stnone') then win.page = 'fights'; end
+        return;
+    end
+    if sel_start > #fights or sel_start < 1 then sel_start = 1; end
+    local f = fights[sel_start];
+    pcall(imgui.AlignTextToFramePadding);
+    imgui.TextColored(C.dim, 'Fight');
+    imgui.SameLine();
+    if imgui.Button(vc.fit_text(f.name, z(270)) .. '  v##stpick', { z(300), 0 }) then imgui.OpenPopup('##st_pick'); end
+    tip('Pick any saved fight');
+    if imgui.BeginPopup('##st_pick') then
+        for i, x in ipairs(fights) do
+            local np = #(x.parties or {});
+            if imgui.Selectable(('%s%s   (%d part%s)##stp%d'):format(x.fav == true and '* ' or '', x.name, np, np == 1 and 'y' or 'ies', i), i == sel_start) then
+                sel_start = i;
+            end
+        end
+        imgui.EndPopup();
+    end
+    imgui.SameLine();
+    if vc.button('Start raid##stgo', 'primary') then
+        raid.start(f, false);
+        win.page = 'board';
+    end
+    tip('Starts a raid with ' .. f.name);
+
+    vc.section('FAVORITES', 'tick Favorite on a fight (Fights) to list it here');
+    local any = false;
+    for i, x in ipairs(fights) do
+        if x.fav == true then
+            any = true;
+            if vc.button(('Start: %s##stf%d'):format(x.name, i)) then
+                raid.start(x, false);
+                win.page = 'board';
+            end
         end
     end
+    if not any then vc.note('No favorites yet: open Fights, pick a fight and tick Favorite to start it here with one click.'); end
 end
 
 local function status_of(name, job, sub, ally)
@@ -679,7 +985,9 @@ local function draw_party(r, p, ally, from, to)
     end
     local nb = 0; for _ in pairs(blocks) do nb = nb + 1; end
     if party.standby then
-        vc.section(('STANDBY  %d-%d'):format(from, to), ('%d/%d  -  in this order'):format(nf, to - from + 1));
+        vc.section('STANDBY', ('%d/%d  -  in this order'):format(nf, to - from + 1));
+    elseif party.outside_add then
+        vc.section('OUTSIDE ADD', ('%d/%d  -  outside the alliance'):format(nf, data.SLOTS));
     elseif party.outside then
         vc.section('OUTSIDE HEAL', ('%d/%d  -  outside the alliance'):format(nf, data.SLOTS));
     else
@@ -691,19 +999,52 @@ local function draw_party(r, p, ally, from, to)
     end
 
     local base = imgui.GetCursorPosX();
-    local X = { req = 22, mem = 96, job = 198, sub = 232, lock = 280, ready = 318 };
+    local X = { num = 18, req = 36, mem = 110, job = 212, sub = 246, lock = 294, ready = 332 };
+    local lead = raid.can_lead(p) and raid.party_leader(p) or nil;
     for s = from, to do
         local id = p .. '_' .. s;
         local c = r.assign[p][s];
         local mem = r.roster[c.name];
+        -- party leader: a small check box (one per party; not standby)
+        if raid.can_lead(p) and c.name ~= '' then
+            local bs = z(13);
+            local y0 = imgui.GetCursorPosY();
+            local fh = z(22);
+            pcall(function() fh = imgui.GetFrameHeight(); end);
+            pcall(imgui.SetCursorPosY, y0 + math.max(0, (fh - bs) / 2));
+            local bx, by = vc.screen_pos();
+            if imgui.InvisibleButton('##ld' .. id, { bs, bs }) then raid.set_party_leader(p, c.name); end
+            local hov, on = imgui.IsItemHovered(), (lead == c.name);
+            pcall(function()
+                local dl = imgui.GetWindowDrawList();
+                if on then dl:AddRectFilled({ bx, by }, { bx + bs, by + bs }, vc.u32(C.acc), z(3)); end
+                dl:AddRect({ bx, by }, { bx + bs, by + bs }, vc.u32((on or hov) and C.acc or C.dim), z(3), 0, 1.2);
+                if on then
+                    local e = bs / 4;
+                    local col = vc.u32(C.bg);
+                    dl:AddLine({ bx + e * 0.9, by + bs / 2 }, { bx + e * 1.8, by + bs / 2 + e }, col, 1.8);
+                    dl:AddLine({ bx + e * 1.8, by + bs / 2 + e }, { bx + e * 3.2, by + e * 1.1 }, col, 1.8);
+                end
+            end);
+            tip(on and (c.name .. ' is the party leader: when you post, they are told to invite the others, and the others that ' .. c.name .. ' will invite them. Click to clear.')
+                or ('Make ' .. c.name .. ' the party leader (they invite the rest of the party when you post)'));
+            imgui.SameLine(base + z(X.num));
+            pcall(imgui.SetCursorPosY, y0);
+        else
+            imgui.SetCursorPosX(base + z(X.num));
+        end
+        pcall(imgui.AlignTextToFramePadding);
         imgui.TextColored(C.mute, tostring(s));
         imgui.SameLine(base + z(X.req));
         local nr = req_picker(id, party.slots[s], 70);
         if nr ~= nil then
-            party.slots[s] = nr;
-            if c.name ~= '' and not c.lock then c.name, c.job, c.sub = '', '', ''; end
-            if r.mode == 'auto' then raid.auto(); end
-            store.save();
+            local who = c.name;
+            local res = raid.set_req(p, s, nr);
+            if res == 'forced' then
+                raid.warn(('%s did not list %s: they are put on it anyway (locked).'):format(who, data.req_label(nr)));
+            elseif res == 'cleared' then
+                raid.say(('%s cannot play %s: the slot is open again.'):format(who, data.req_label(nr)));
+            end
         end
         imgui.SameLine(base + z(X.mem));
         -- the member's colour says where they stand: green ready to go, red wrong job, grey not in the alliance
@@ -727,9 +1068,31 @@ local function draw_party(r, p, ally, from, to)
             if lacks then imgui.PopStyleVar(1); imgui.PopStyleColor(1); tip(('%s did not list %s as a subjob for %s'):format(c.name, c.sub, c.job)); end
             if ns ~= nil then c.sub = ns; store.save(); end
             imgui.SameLine(base + z(X.lock));
+            local lx, ly = vc.screen_pos();
             local v = vc.switch('lk' .. id, '', c.lock);
             if v ~= nil then c.lock = v; store.save(); end
-            tip(c.lock and 'Locked: auto-fill keeps it' or 'Free: auto-fill may change it (click to lock)');
+            -- a small padlock in the switch's free end: shut when locked, open when free
+            pcall(function()
+                local dl = imgui.GetWindowDrawList();
+                local w, h = z(34), z(18);
+                local cx = c.lock and (lx + h / 2 + z(1)) or (lx + w - h / 2 - z(1));
+                local col = vc.u32(c.lock and C.knob or C.dim);
+                local bw, bh = z(8), z(6);
+                local by = ly + h / 2 - z(1);
+                local sw = z(5);
+                local lift = c.lock and 0 or z(2);
+                dl:AddRect({ cx - sw / 2 + lift, ly + h / 2 - z(6) - lift }, { cx + sw / 2 + lift, by + z(2) - lift }, col, z(2.5), 0, z(1.4));
+                dl:AddRectFilled({ cx - bw / 2, by }, { cx + bw / 2, by + bh }, col, z(1));
+            end);
+            -- the tooltip goes by the switch's own box (vc.switch ends on its empty label, not the switch)
+            pcall(function()
+                local mx, my = vc.xy(imgui.GetMousePos());
+                if imgui.IsWindowHovered() and mx >= lx and mx <= lx + z(34) and my >= ly and my <= ly + z(18) then
+                    imgui.SetTooltip(c.lock
+                        and (c.name .. ' is locked in this job and party: auto-assign and Auto-fill will not move them.\nClick to unlock.')
+                        or (c.name .. ' is not locked: auto-assign and Auto-fill may move them to another slot or party.\nClick to lock them here.'));
+                end
+            end);
             -- confirmed: the member clicked Got it on their assignment
             imgui.SameLine(base + z(X.ready));
             local ok = mem and mem.ack;
@@ -737,7 +1100,7 @@ local function draw_party(r, p, ally, from, to)
             vc.in_font('reg', 13, function ()
                 pcall(imgui.AlignTextToFramePadding);
                 imgui.TextColored(ok and C.good or (missed and C.gold or C.bad),
-                    ok and 'Role Confirmed' or (missed and 'Tell not received' or 'Unconfirmed'));
+                    ok and 'Confirmed' or (missed and 'Not received' or 'Unconfirmed'));
             end);
             tip(ok and (c.name .. ' clicked Got it on their assignment')
                 or (missed and (c.name .. ' was offline or zoning when you told them: Post again or tell them by hand'))
@@ -771,8 +1134,8 @@ local function page_board()
             if r.assign[p][s].name ~= '' then filled = filled + 1; end
         end
     end
-    local nsb, nun, noh = #raid.standby(), #raid.unassigned(), #raid.members_of(data.OH);
-    imgui.TextColored(C.dim, ('%d registered  -  %d / %d slots filled  -  %d outside heal  -  %d standby  -  %d unassigned%s'):format(nreg, filled, total, noh, nsb, nun,
+    local nsb, nun, noh, noa = #raid.standby(), #raid.unassigned(), #raid.members_of(data.OH), #raid.members_of(data.OA);
+    imgui.TextColored(C.dim, ('%d registered  -  %d / %d slots filled  -  %d outside heal  -  %d outside add  -  %d standby  -  %d unassigned%s'):format(nreg, filled, total, noh, noa, nsb, nun,
         raid.queue_size() > 0 and ('  -  sending %d line(s)...'):format(raid.queue_size()) or ''));
 
     local mode = vc.seg('mode', { { 'auto', 'Auto assign' }, { 'manual', 'Manual' } }, r.mode);
@@ -782,27 +1145,39 @@ local function page_board()
     tip('Fills the open (unlocked) slots from the registrations');
     imgui.SameLine(); if vc.button('Clear') then raid.clear_assign(true); end
     tip('Empties the unlocked slots');
-    imgui.SameLine(); if vc.button('Post assignments', 'primary') then raid.post(); end
-    tip('Posts every party to the chat channel; tells members as Settings say');
+    imgui.SameLine(); if vc.button('Post assignments', 'primary') then ask_send('post'); end
+    tip('Posts the assignments to ' .. raid.post_target() .. (raid.post_set().tells and ': everyone with a slot gets a tell' or ', and tells members as Settings say') .. ' (you confirm first)');
+    imgui.SameLine(0, z(10));
+    pcall(imgui.AlignTextToFramePadding);
+    imgui.TextColored(C.dim, 'to');
+    imgui.SameLine();
+    chan_toggles('postto', POST_OPTS, raid.post_set(), raid.toggle_post, 'post');
     -- the session, at the right of the same row
     vc.right(176);
     if vc.button('Change fight') then win.page = 'fights'; end
     tip('Pick another fight for this raid (registrations are kept)');
     imgui.SameLine();
     if vc.button('End raid', 'danger') then imgui.OpenPopup('##endraid'); end
-    tip('Forgets this raid: its registrations and assignments');
+    tip('Forgets this raid: its registrations and assignments (yours, and the members ones if you tell them)');
     if imgui.BeginPopup('##endraid') then
+        local nm = 0;
+        for name in pairs((raid.get() or {}).roster or {}) do if name ~= raid.my_name() then nm = nm + 1; end end
         imgui.TextColored(C.text, 'End this raid? Its registrations and assignments are forgotten.');
-        if vc.button('End raid##yes', 'danger') then raid.end_session(); imgui.CloseCurrentPopup(); end
+        if vc.button(('End and tell members (%d)##yes'):format(nm), 'danger') then raid.end_session(true); imgui.CloseCurrentPopup(); end
+        tip('Each signed-up member gets a tell that clears their assignment pop-up and My Assignment');
+        imgui.SameLine();
+        if vc.button('End quietly##quiet') then raid.end_session(false); imgui.CloseCurrentPopup(); end
+        tip('Ends it here only: members keep their saved assignment until they clear it');
         imgui.SameLine();
         if vc.button('Keep it##no') then imgui.CloseCurrentPopup(); end
         imgui.EndPopup();
     end
     if raid.get() == nil then return; end
+    send_confirm_popup();
 
     -- raid checks: everyone, or only who is missing (jobs before the post, confirmations after it)
-    if vc.button('Raid check ALL') then raid.poll(); end
-    tip('Asks everyone (in the chat channel from Settings) to send their jobs');
+    if vc.button('Raid check ALL') then ask_send('poll'); end
+    tip('Asks everyone to send their jobs: ' .. raid.call_target() .. ' (Roll Call > Send to; you confirm first)');
     imgui.SameLine();
     local missing, what = raid.missing();
     if #missing > 0 then
@@ -817,7 +1192,30 @@ local function page_board()
             or 'Everyone in the alliance has sent their jobs.');
     end
 
-    -- the sections two to a row: Party 1 | Party 2, Party 3 | Outside Heal, Standby 1-6 | Standby 7-12
+    -- since the post: a box that turns red when the board changed, and Post changes (only those people)
+    imgui.SameLine(0, z(16));
+    local changes = raid.changes();
+    if not r.posted then
+        chip('Not posted yet##chg', vc.alpha(C.bad, 0.55));
+        tip('Assignments have not gone out for this raid: Post assignments sends the whole board. After that, changes show here.');
+    elseif type(rawget(r, 'snap')) ~= 'table' then
+        -- posted before changes were tracked: nothing to compare with
+        chip('Posted before tracking: post again##chg', vc.alpha(C.bad, 0.55));
+        tip('This raid was posted by an older version, so changes since cannot be shown. Post assignments once more and this turns green.');
+    elseif #changes == 0 then
+        chip('Posted: no changes since##chg', vc.alpha(C.good, 0.30));
+        tip('The board is the same as what you posted');
+    else
+        chip(('Changed since posted: %d##chg'):format(#changes), vc.alpha(C.bad, 0.55));
+        local lines = {};
+        for _, c in ipairs(changes) do lines[#lines + 1] = c.name .. ': ' .. c.what; end
+        tip('Not sent yet:\n' .. table.concat(lines, '\n'));
+        imgui.SameLine();
+        if vc.button(('Post changes (%d)##postchg'):format(#changes), 'primary') then ask_send('changes'); end
+        tip('Tells only these people their new assignment (and the party leader tells of the parties that changed); you confirm first');
+    end
+
+    -- the sections two to a row: Party 1 | Party 2, Party 3 | Outside Heal, Standby | Outside Add
     local gap = z(14);
     local colw = math.floor((vc.avail_w() - gap) / 2);
     local fh = z(26);
@@ -834,14 +1232,14 @@ local function page_board()
         imgui.EndChild();
         imgui.PopStyleColor(1);
     end
-    for _, row in ipairs({ { { 1, 1 }, { 2, 1 } }, { { 3, 1 }, { data.OH, 1 } }, { { data.SB, 1 }, { data.SB, 7 } } }) do
+    for _, row in ipairs({ { { 1, 1 }, { 2, 1 } }, { { 3, 1 }, { data.OH, 1 } }, { { data.SB, 1 }, { data.OA, 1 } } }) do
         box(row[1]);
         if row[2] then imgui.SameLine(0, gap); box(row[2]); end
     end
 
     local un = raid.unassigned();
     vc.section('UNASSIGNED ROLE', ('%d registered without a slot'):format(#un));
-    if #un == 0 then imgui.TextColored(C.mute, 'Everyone registered has a party, outside heal or standby slot.'); end
+    if #un == 0 then imgui.TextColored(C.mute, 'Everyone registered has a party, outside heal, outside add or standby slot.'); end
     for i, name in ipairs(un) do
         local m = r.roster[name];
         local x0 = imgui.GetCursorPosX();
@@ -863,6 +1261,7 @@ local function page_board()
         tip('Leaves them off the board (they stay registered: bring them back on Roll Call)');
     end
     vc.note('Put someone in a party or outside heal from that slot\'s member list, or on standby with To standby. Unassigned is posted too.');
+    vc.note('The small box before a slot number makes that member the party leader: Post assignments then tells them who to invite, and tells the rest of the party who will invite them.');
 
 end
 
@@ -899,20 +1298,24 @@ local function add_by_hand()
     vc.note('.B = BIS, .G = GOOD, .T = TEMU (leave it off if unsure). Up to 5 subjobs per job. Just jobs is fine too:  WHM BLM COR');
 end
 
---- The saved sign-ups not in this raid: Add to raid (up) or Forget.
+--- Every sign-up ever received, newest first: Add to raid (up) or Forget. A new sign-up from someone
+--- replaces their old one and moves them to the top (shown as NEW for a few minutes).
 local function saved_section(r)
     local saved = raid.saved();
     local find = (buf_saved_find[1] or ''):lower();
-    local names, total = {}, 0;
+    local names, total, in_raid = {}, 0, 0;
     for name, e in pairs(saved) do
-        if not (r and r.roster[name]) then
-            total = total + 1;
-            local text = (name .. ' ' .. table.concat(e.jobs or {}, ' ')):lower();
-            if find == '' or text:find(find, 1, true) then names[#names + 1] = name; end
-        end
+        total = total + 1;
+        if r and r.roster[name] then in_raid = in_raid + 1; end
+        local text = (name .. ' ' .. table.concat(e.jobs or {}, ' ')):lower();
+        if find == '' or text:find(find, 1, true) then names[#names + 1] = name; end
     end
-    table.sort(names);
-    vc.section('SAVED SIGN-UPS', ('%d not in this raid  -  kept from earlier sign-ups'):format(total));
+    table.sort(names, function (a, b)
+        local ta, tb = tonumber(saved[a].t) or 0, tonumber(saved[b].t) or 0;
+        if ta ~= tb then return ta > tb; end
+        return a < b;
+    end);
+    vc.section('SAVED SIGN-UPS', ('%d saved  -  %d in this raid  -  newest first, refreshed by each new sign-up'):format(total, in_raid));
     vc.search_box('##savedfind', buf_saved_find, 'Search name or job', 240);
     local x0 = imgui.GetCursorPosX();
     local COLS = { 0, 110, 420, 520, 590 };
@@ -923,18 +1326,26 @@ local function saved_section(r)
         local lx = imgui.GetCursorPosX();
         for i, name in ipairs(names) do
             local e = saved[name];
+            local here = r and r.roster[name];
+            local fresh = os.time() - (tonumber(e.t) or 0) < 300;   -- signed up in the last 5 minutes
             imgui.SetCursorPosX(lx + z(6));
             pcall(imgui.AlignTextToFramePadding);
-            imgui.TextColored(C.text, name);
+            imgui.TextColored(fresh and C.good or C.text, name);
             imgui.SameLine(lx + z(COLS[2]));
             local full = data.signup_pretty(e.jobs, e.subs, e.gear);
             imgui.TextColored(C.dim, vc.fit_text(full, z(300)));
             tip(full);
             imgui.SameLine(lx + z(COLS[3]));
-            imgui.TextColored(C.mute, os.date('%b %d', e.t or 0));
-            tip(('Saved %s  (%s)'):format(os.date('%Y-%m-%d %H:%M', e.t or 0), SRC_LABEL[e.src] or e.src or '?'));
+            local when = (os.date('%Y', e.t or 0) == os.date('%Y')) and os.date('%b %d', e.t or 0) or os.date('%b %d %Y', e.t or 0);
+            imgui.TextColored(fresh and C.good or C.mute, fresh and ('NEW ' .. when) or when);
+            tip(('Last sign-up %s  (%s)%s%s'):format(os.date('%Y-%m-%d %H:%M', e.t or 0), SRC_LABEL[e.src] or e.src or '?',
+                e.ver and ('  -  addon ' .. e.ver) or '',
+                (tonumber(rawget(e, 'count')) or 1) > 1 and ('\n%d sign-ups since %s'):format(rawget(e, 'count'), os.date('%Y-%m-%d', tonumber(rawget(e, 'first')) or tonumber(rawget(e, 't')) or 0)) or ''));
             imgui.SameLine(lx + z(COLS[4]));
-            if r then
+            if here then
+                imgui.TextColored(C.good, 'in this raid');
+                tip(name .. ' is in this raid with this sign-up');
+            elseif r then
                 if arrow_button('up' .. i, 'Add to raid', true, 104) then raid.move_up(name); end
                 tip('Brings ' .. name .. ' into this raid with this sign-up');
             else
@@ -949,6 +1360,216 @@ local function saved_section(r)
             imgui.TextColored(C.mute, total == 0 and '  Nothing saved yet: sign-ups you get are kept here.' or '  Nothing matches the search.');
         end
     end, true);
+end
+
+--------------------------------------------------------------------------------
+-- Tell Lists (under Roll Call): saved lists of names, each checked or not for the raid check
+--------------------------------------------------------------------------------
+local buf_tl_add, buf_tl_title, buf_tl_find = { '' }, { '' }, { '' };
+local tl_msg = nil;
+
+--- A small check box, centred on a frame-height row. Returns clicked, and the row's y (to put the
+--- next item back on it after SameLine).
+local function check_box(id, on)
+    local bs = z(14);
+    local y0 = imgui.GetCursorPosY();
+    local fh = bs;
+    pcall(function() fh = imgui.GetFrameHeight(); end);
+    pcall(imgui.SetCursorPosY, y0 + math.max(0, (fh - bs) / 2));
+    local bx, by = vc.screen_pos();
+    local clicked = imgui.InvisibleButton('##cb' .. id, { bs, bs });
+    local hov = imgui.IsItemHovered();
+    pcall(function()
+        local dl = imgui.GetWindowDrawList();
+        if on then dl:AddRectFilled({ bx, by }, { bx + bs, by + bs }, vc.u32(C.acc), z(3)); end
+        dl:AddRect({ bx, by }, { bx + bs, by + bs }, vc.u32((on or hov) and C.acc or C.dim), z(3), 0, 1.2);
+        if on then
+            local e = bs / 4;
+            local col = vc.u32(C.bg);
+            dl:AddLine({ bx + e * 0.9, by + bs / 2 }, { bx + e * 1.8, by + bs / 2 + e }, col, 1.8);
+            dl:AddLine({ bx + e * 1.8, by + bs / 2 + e }, { bx + e * 3.2, by + e * 1.1 }, col, 1.8);
+        end
+    end);
+    return clicked, y0;
+end
+
+--- The saved lists, to pick the one in use (open with imgui.OpenPopup('##tl_pick')).
+local function tell_pick_popup()
+    if imgui.BeginPopup('##tl_pick') then
+        local _, cur = raid.tell_cur();
+        for i, l in ipairs(raid.tell_lists()) do
+            local n = 0;
+            for _, p in ipairs(l.people) do if p.on == true then n = n + 1; end end
+            if imgui.Selectable(('%s   (%d of %d checked)##tlp%d'):format(l.title, n, #l.people, i), i == cur) then raid.tell_use(i); end
+        end
+        imgui.EndPopup();
+    end
+end
+
+local function page_tells()
+    vc.title('Tell Lists', 'who the raid check is told to: check names, and save lists');
+    local l = raid.tell_cur();
+    local on, all = raid.tell_counts();
+
+    -- the list in use, and saving lists
+    vc.section('LIST', ('%d saved'):format(#raid.tell_lists()));
+    pcall(imgui.AlignTextToFramePadding);
+    imgui.TextColored(C.dim, 'Using');
+    imgui.SameLine();
+    if vc.button(l.title .. '  v##tlpick2') then imgui.OpenPopup('##tl_pick'); end
+    tip('Pick a saved list: the raid check tells the checked names on it');
+    tell_pick_popup();
+    imgui.SameLine();
+    pcall(imgui.AlignTextToFramePadding);
+    imgui.TextColored(on > 0 and C.good or C.bad, ('%d of %d checked'):format(on, all));
+    if raid.call_set().tells then
+        imgui.SameLine(0, z(16));
+        pcall(imgui.AlignTextToFramePadding);
+        imgui.TextColored(C.mute, 'The raid check tells the checked names.');
+    else
+        imgui.SameLine(0, z(16));
+        if vc.button('Send raid checks to this list##tlon') then raid.toggle_call('tells'); end
+        tip('Turns on Roll Call > Send to: Tell list (it is off, so the raid check tells no one yet)');
+    end
+
+    local function done(err)
+        tl_msg = err;
+        if err == nil then buf_tl_title[1] = ''; end
+    end
+    input('##tltitle', buf_tl_title, 160, 'List name');
+    imgui.SameLine();
+    if vc.button('New list##tlnew') then done(raid.tell_new(buf_tl_title[1], false)); end
+    tip('Starts a new, empty list with this name');
+    imgui.SameLine();
+    if vc.button('Save as copy##tlcopy') then done(raid.tell_new(buf_tl_title[1], true)); end
+    tip('Saves ' .. l.title .. ', check marks and all, as a new list with this name');
+    imgui.SameLine();
+    if vc.button('Rename##tlren') then done(raid.tell_rename(buf_tl_title[1])); end
+    tip('Renames ' .. l.title .. ' to this name');
+    imgui.SameLine();
+    if vc.button('Delete list##tldel', 'danger') then imgui.OpenPopup('##tl_del'); end
+    tip('Deletes ' .. l.title);
+    if imgui.BeginPopup('##tl_del') then
+        imgui.Text(('Delete the list %s (%d names)?'):format(l.title, all));
+        if vc.button('Delete it', 'danger') then raid.tell_delete(); imgui.CloseCurrentPopup(); end
+        imgui.SameLine();
+        if vc.button('Keep it') then imgui.CloseCurrentPopup(); end
+        imgui.EndPopup();
+    end
+    if tl_msg then imgui.TextColored(C.bad, tl_msg); end
+
+    -- adding names
+    vc.section('NAMES', ('%d of %d checked'):format(on, all));
+    input('##tladd', buf_tl_add, 240, 'Names: one, or several with spaces');
+    imgui.SameLine();
+    if vc.button('Add##tladd') then
+        local names = {};
+        for n in (buf_tl_add[1] or ''):gmatch('%a+') do names[#names + 1] = n; end
+        raid.say(('Tell list %s: added %d.'):format(l.title, raid.tell_list_add(names)));
+        buf_tl_add[1] = '';
+    end
+    tip('Adds these names, checked');
+    imgui.SameLine();
+    if vc.button('+ Alliance##tlally') then
+        local names = {};
+        for name in pairs(raid.alliance()) do names[#names + 1] = name; end
+        raid.say(('Tell list %s: added %d from your party / alliance.'):format(l.title, raid.tell_list_add(names)));
+    end
+    tip('Adds everyone in your party and alliance');
+    imgui.SameLine();
+    if vc.button('+ Saved sign-ups##tlsaved') then
+        local names = {};
+        for name in pairs(raid.saved()) do names[#names + 1] = name; end
+        raid.say(('Tell list %s: added %d from Saved sign-ups.'):format(l.title, raid.tell_list_add(names)));
+    end
+    tip('Adds everyone who has ever sent you their jobs');
+
+    -- search, and check / uncheck many at once (only the names shown, when searching)
+    imgui.Dummy({ 1, z(2) });
+    vc.search_box('##tlfind', buf_tl_find, 'Search names', 180);
+    local find = (buf_tl_find[1] or ''):lower();
+    local shown, nshown = {}, 0;
+    for _, p in ipairs(l.people) do
+        if find == '' or p.who:lower():find(find, 1, true) then shown[p.who] = true; nshown = nshown + 1; end
+    end
+    local only = (find ~= '') and shown or nil;
+    imgui.SameLine();
+    if vc.button((only and 'Check these' or 'Check all') .. '##tlall') then raid.tell_check_all(true, only); end
+    tip(only and 'Checks the names shown' or 'Checks every name: all get the raid check');
+    imgui.SameLine();
+    if vc.button((only and 'Uncheck these' or 'Uncheck all') .. '##tlnone') then raid.tell_check_all(false, only); end
+    tip(only and 'Unchecks the names shown' or 'Unchecks every name (then check just the ones you want)');
+    imgui.SameLine();
+    if vc.button('Check alliance##tlcally') then
+        local ally = raid.alliance();
+        raid.tell_check_all(false);
+        raid.tell_check_all(true, ally);
+    end
+    tip('Checks only the names in your party / alliance now');
+    imgui.SameLine();
+    if vc.button('Remove unchecked##tldrop') then
+        raid.say(('Tell list %s: took off %d unchecked.'):format(l.title, raid.tell_drop_unchecked()));
+    end
+    tip('Takes every unchecked name off this list');
+    if all > 0 then
+        imgui.SameLine();
+        if vc.button('Clear##tlclear', 'danger') then imgui.OpenPopup('##tl_clear'); end
+        tip('Takes every name off this list');
+        if imgui.BeginPopup('##tl_clear') then
+            imgui.Text(('Take all %d names off %s?'):format(all, l.title));
+            if vc.button('Clear it', 'danger') then raid.tell_list_clear(); imgui.CloseCurrentPopup(); end
+            imgui.SameLine();
+            if vc.button('Keep it') then imgui.CloseCurrentPopup(); end
+            imgui.EndPopup();
+        end
+    end
+
+    -- the names: check box, name, where they are, take off
+    imgui.Dummy({ 1, z(4) });
+    local x0 = imgui.GetCursorPosX();
+    local COLS = { 6, 30, 170, 420 };
+    imgui.SetCursorPosX(x0 + z(COLS[2])); imgui.TextColored(C.mute, 'Name');
+    imgui.SameLine(x0 + z(COLS[3])); imgui.TextColored(C.mute, 'Now');
+    local r = raid.get();
+    local ally, saved = raid.alliance(), raid.saved();
+    local drop = nil;
+    fixed_list('##tlnames', 320, function ()
+        local lx = imgui.GetCursorPosX();
+        if all == 0 then
+            imgui.TextColored(C.mute, '  Empty: type names above, or add your alliance or your saved sign-ups.');
+            return;
+        end
+        if nshown == 0 then imgui.TextColored(C.mute, '  No name matches the search.'); return; end
+        for i, p in ipairs(l.people) do
+            if shown[p.who] then
+                local checked = p.on == true;
+                imgui.SetCursorPosX(lx + z(COLS[1]));
+                local clicked, y0 = check_box('tl' .. i, checked);
+                if clicked then raid.tell_check(p.who, not checked); end
+                tip(checked and (p.who .. ' gets the raid check. Click to leave them out.') or (p.who .. ' is left out. Click to send them the raid check.'));
+                imgui.SameLine(lx + z(COLS[2]));
+                pcall(imgui.SetCursorPosY, y0);
+                pcall(imgui.AlignTextToFramePadding);
+                imgui.TextColored(checked and C.text or C.mute, p.who);
+                imgui.SameLine(lx + z(COLS[3]));
+                local sv = saved[p.who];
+                if r and r.roster[p.who] then
+                    imgui.TextColored(C.good, 'in this raid');
+                elseif ally[p.who] then
+                    imgui.TextColored(C.acc, 'in your alliance');
+                elseif sv then
+                    imgui.TextColored(C.mute, 'signed up ' .. os.date('%b %d', tonumber(rawget(sv, 't')) or 0));
+                else
+                    imgui.TextColored(C.mute, '-');
+                end
+                imgui.SameLine(lx + z(COLS[4]));
+                if vc.button('x##tlx' .. i) then drop = p.who; end
+                tip('Take ' .. p.who .. ' off this list');
+            end
+        end
+    end, true);
+    if drop then raid.tell_list_remove(drop); end
+    vc.note('Only checked names get the raid check (Roll Call > Raid check, with Send to: Tell list on). Lists and check marks are saved per character.');
 end
 
 local function page_roll()
@@ -980,10 +1601,39 @@ local function page_roll()
         tip('They can still sign up, get assignments and confirm. Hover their Registered column for the version.');
     end
 
-    if vc.button('Raid check', 'primary') then raid.poll(); end
+    local cfg = store.me.cfg;
+    if vc.button('Roll call##rollcheck', 'primary') then ask_send('poll'); end
+    tip('Sends the raid check to ' .. raid.call_target() .. ' (you confirm first)');
+    send_confirm_popup();
     imgui.SameLine();
     if vc.button(('Nudge %d unregistered'):format(missing)) then raid.nudge(); end
     tip('Sends each alliance member who has not registered a tell with how to sign up');
+
+    -- where the raid check goes: any of the channels and the tell list (click to turn each on or off)
+    imgui.SameLine(0, z(24));
+    pcall(imgui.AlignTextToFramePadding);
+    imgui.TextColored(C.dim, 'Send to');
+    imgui.SameLine();
+    chan_toggles('callto', CALL_OPTS, raid.call_set(), raid.toggle_call, 'raid check');
+
+    if cfg.call_tells then
+        local l = raid.tell_cur();
+        local on, all = raid.tell_counts();
+        imgui.Dummy({ 1, z(2) });
+        pcall(imgui.AlignTextToFramePadding);
+        imgui.TextColored(C.dim, 'Tell list');
+        imgui.SameLine();
+        if vc.button(l.title .. '  v##tlpick') then imgui.OpenPopup('##tl_pick'); end
+        tip('Pick which saved list the raid check tells');
+        tell_pick_popup();
+        imgui.SameLine();
+        pcall(imgui.AlignTextToFramePadding);
+        imgui.TextColored(on > 0 and C.text or C.bad, ('%d of %d checked'):format(on, all));
+        imgui.SameLine();
+        if vc.button('+ Tell list##tlmanage') then win.page = 'tells'; end
+        tip('Open Tell Lists: add names, check who gets the raid check, and save lists');
+        imgui.Dummy({ 1, z(2) });
+    end
 
     -- top: this raid (the alliance and everyone registered)
     vc.section('IN THIS RAID', ('%d'):format(#roll));
@@ -1176,7 +1826,7 @@ local function page_zerg()
     end
     local zg = raid.zerg();
     if vc.button('Post zerg plan', 'primary') then raid.zerg_post(); end
-    tip('Posts the plan to the chat channel (Settings) and tells each bard and corsair their part');
+    tip('Posts the plan to ' .. raid.CHANNEL_NAME[store.me.cfg.channel or 'p'] .. ' (the first channel picked for Post assignments) and tells each bard and corsair their part');
     imgui.SameLine();
     if vc.button('Reset songs and rolls') then raid.zerg_reset(); end
     tip('Back to Minuet x2, Madrigal x2, March x2 and the default rolls (names are kept)');
@@ -1268,7 +1918,8 @@ local function page_fights()
         if #fights == 0 then imgui.TextColored(C.mute, '  No fights saved: click New.'); end
         for i, f in ipairs(fights) do
             local np = #(f.parties or {});
-            if vc.row('##fr' .. i, { no_icon = true, name = f.name, right = ('%d part%s'):format(np, np == 1 and 'y' or 'ies'), selected = sel_fight == i }) then
+            if vc.row('##fr' .. i, { no_icon = true, name = f.name, selected = sel_fight == i,
+                    right = ('%s%d part%s'):format(f.fav == true and 'Favorite  -  ' or '', np, np == 1 and 'y' or 'ies') }) then
                 sel_fight = i;
             end
         end
@@ -1293,6 +1944,9 @@ local function page_fights()
     if r and vc.button('Save board as this fight') then
         f.parties = {};
         for p = 1, data.MAX_PARTIES do local party = r.comp[p]; f.parties[p] = { label = party.label, slots = store.copy(party.slots) }; end
+        f.standby = { slots = store.copy(r.comp[data.SB].slots) };
+        f.outside = { slots = store.copy(r.comp[data.OH].slots) };
+        f.outside_add = { slots = store.copy(r.comp[data.OA].slots) };
         if (r.notes or '') ~= '' and (f.notes or '') == '' then f.notes = r.notes; end
         store.save_fights();
         raid.say('Saved the board over ' .. f.name .. '.');
@@ -1301,7 +1955,11 @@ local function page_fights()
     if vc.button('New') then
         local src = r and r.comp or nil;
         local nf = { name = 'New fight', parties = {}, notes = '' };
-        if src then for p = 1, data.MAX_PARTIES do local party = src[p]; nf.parties[p] = { label = party.label, slots = store.copy(party.slots) }; end
+        if src then
+            for p = 1, data.MAX_PARTIES do local party = src[p]; nf.parties[p] = { label = party.label, slots = store.copy(party.slots) }; end
+            nf.standby = { slots = store.copy(src[data.SB].slots) };
+            nf.outside = { slots = store.copy(src[data.OH].slots) };
+            nf.outside_add = { slots = store.copy(src[data.OA].slots) };
         else nf.parties[1] = { label = 'Party 1', slots = { '', '', '', '', '', '' } }; end
         fights[#fights + 1] = nf;
         sel_fight = #fights; store.save_fights();
@@ -1322,25 +1980,79 @@ local function page_fights()
         local n = raid.clean(buf_fight_name[1], 40);
         if n ~= '' then f.name = n; store.save_fights(); end
     end
+    imgui.SameLine(0, z(16));
+    local fav_clicked, fav_y = check_box('ffav' .. sel_fight, f.fav == true);
+    if fav_clicked then f.fav = (f.fav ~= true) or nil; store.save_fights(); end
+    tip(f.fav == true and 'A favorite: it has its own Start button on the Raid Board. Click to take it off.'
+        or 'Make it a favorite: it gets its own Start button on the Raid Board');
+    imgui.SameLine();
+    pcall(imgui.SetCursorPosY, fav_y);
+    pcall(imgui.AlignTextToFramePadding);
+    imgui.TextColored(f.fav == true and C.gold or C.dim, 'Favorite (quick start on the Raid Board)');
+    local ex = imgui.GetCursorPosX();          -- the rows' left edge
+    local JOBS_X = 164;                        -- where the job pickers start, on every row
     for p, party in ipairs(f.parties) do
         party.slots = party.slots or {};
         local lb = { party.label or '' };
-        imgui.TextColored(C.mute, 'P' .. p); imgui.SameLine(z(30));
-        if input('##pl' .. p, lb, 120) then party.label = raid.clean(lb[1], 20); store.save_fights(); end
+        imgui.SetCursorPosX(ex);
+        pcall(imgui.AlignTextToFramePadding);
+        imgui.TextColored(C.mute, 'P' .. p);
+        imgui.SameLine(ex + z(28));
+        if input('##pl' .. p, lb, 126) then party.label = raid.clean(lb[1], 20); store.save_fights(); end
         for s = 1, data.SLOTS do
-            imgui.SameLine();
+            if s == 1 then imgui.SameLine(ex + z(JOBS_X)); else imgui.SameLine(); end
             local nr = req_picker('f' .. p .. '_' .. s, data.norm_req(party.slots[s]), 74);
             if nr ~= nil then party.slots[s] = nr; store.save_fights(); end
         end
     end
-    if #f.parties < data.MAX_PARTIES and vc.button('Add party##f') then
-        f.parties[#f.parties + 1] = { label = 'Party ' .. (#f.parties + 1), slots = { '', '', '', '', '', '' } };
-        store.save_fights();
+    local full = #f.parties >= data.MAX_PARTIES;
+    if vc.button('Add party##f') then
+        if full then
+            raid.warn(('An alliance holds %d parties: put everyone else on Standby (below).'):format(data.MAX_PARTIES));
+        else
+            f.parties[#f.parties + 1] = { label = 'Party ' .. (#f.parties + 1), slots = { '', '', '', '', '', '' } };
+            store.save_fights();
+        end
     end
+    tip(full and ('An alliance holds %d parties: Standby (below) takes everyone else'):format(data.MAX_PARTIES)
+             or ('Adds party %d (up to %d)'):format(#f.parties + 1, data.MAX_PARTIES));
     if #f.parties > 1 then
-        if #f.parties < data.MAX_PARTIES then imgui.SameLine(); end
+        imgui.SameLine();
         if vc.button('Remove last party##f') then f.parties[#f.parties] = nil; store.save_fights(); end
     end
+
+    -- Standby, Outside Heal and Outside Add (6 slots each): the fight's own, or the defaults until one is changed
+    imgui.Dummy({ 1, z(6) });
+    local function extra_row(tag, title, key, defaults, from, to)
+        local cur = (f[key] and f[key].slots) or defaults;
+        imgui.SetCursorPosX(ex);
+        pcall(imgui.AlignTextToFramePadding);
+        imgui.TextColored(C.mute, tag);
+        imgui.SameLine(ex + z(28));
+        imgui.TextColored(C.dim, title);
+        for s = from, to do
+            if s == from then imgui.SameLine(ex + z(JOBS_X)); else imgui.SameLine(); end
+            local nr = req_picker('f' .. key .. s, data.norm_req(cur[s]), 74);
+            if nr ~= nil then
+                if f[key] == nil then f[key] = { slots = store.copy(defaults) }; end
+                f[key].slots[s] = nr;
+                store.save_fights();
+            end
+        end
+    end
+    local sb_def, oh_def, oa_def = raid.default_standby_slots(), raid.default_outside_slots(), raid.default_outside_add_slots();
+    extra_row('SB', 'Standby', 'standby', sb_def, 1, data.SB_SLOTS);
+    extra_row('OH', 'Outside Heal', 'outside', oh_def, 1, data.SLOTS);
+    extra_row('OA', 'Outside Add', 'outside_add', oa_def, 1, data.SLOTS);
+    imgui.Dummy({ 1, z(4) });
+    local own = f.standby or f.outside or f.outside_add;
+    if own then
+        if vc.button('Defaults##fextra') then f.standby, f.outside, f.outside_add = nil, nil, nil; store.save_fights(); end
+        tip('Back to the defaults: standby takes anyone, outside heal 2 healers, outside add unused');
+        imgui.SameLine();
+    end
+    imgui.TextColored(C.mute, own and 'Used on the board with this fight.'
+        or 'Defaults: using this fight keeps the board\'s own standby, outside heal and outside add. Outside Add slots start unused: pick jobs to use it.');
 
     vc.section('COMMENTS', 'saved with the fight');
     if buf_notes.idx ~= sel_fight then buf_notes[1] = f.notes or ''; buf_notes.idx = sel_fight; end
@@ -1357,11 +2069,8 @@ local function page_settings()
     local changed = false;
 
     vc.section('LEADER');
-    vc.label_row('Send raid checks and assignments to', 250);
-    local v = vc.seg('chan', { { 'p', 'Party/Alliance' }, { 'l', 'Linkshell' }, { 'l2', 'Linkshell 2' } }, cfg.channel);
-    if v then cfg.channel = v; changed = true; end
     vc.label_row('Also tell each member their assignment', 250);
-    v = vc.seg('tells', { { 'off', 'Off' }, { 'nonaddon', 'No-addon only' }, { 'all', 'Everyone' } }, cfg.tells);
+    local v = vc.seg('tells', { { 'off', 'Off' }, { 'nonaddon', 'No-addon only' }, { 'all', 'Everyone' } }, cfg.tells);
     if v then cfg.tells = v; changed = true; end
     vc.label_row('Seconds between lines sent', 200);
     v = vc.slider('delay', cfg.delay, 1.5, 6.0, 0.5, '%.1f s', 150);
@@ -1383,6 +2092,13 @@ local function page_settings()
     v = vc.switch_row('hide', "Hide the addon's own tells from the chat log", cfg.hide_proto);
     if v ~= nil then cfg.hide_proto = v; changed = true; end
 
+    vc.section('DEBUG');
+    v = vc.switch_row('debugchat', 'Show every tell and chat line (hide nothing)', cfg.debug_chat == true);
+    if v ~= nil then cfg.debug_chat = v; changed = true; end
+    if cfg.debug_chat == true then
+        vc.note('Debug is on: every raid check, sign-up, assignment and party leader tell, their echoes and "tell not received" lines show in chat, as well as the addon\'s own summaries. Turn it off for raids.');
+    end
+
     if changed then store.save(); end
     pui.settings();
 end
@@ -1397,7 +2113,7 @@ local function page_help()
     vc.note('1. Fights: pick or build a composition (up to 3 parties of 6; slots take a job or a role such as Tank).');
     vc.note('2. Raid Board: Raid check ALL asks everyone for their jobs. Raid check: Not Received / Not Confirmed asks only who is missing: before the post, alliance members who have not sent their jobs; after it, whoever did not get their assignment (offline, zoning) or has not confirmed it.');
     vc.note('3. Auto assign fills the board as answers come in (best gear, then their preference, then the slot\'s subjob); Manual lets you place each member. Lock a slot to keep it. Everyone left over is on Standby.');
-    vc.note('4. Post assignments puts every party in chat and tells the members (Settings).');
+    vc.note('4. Post assignments puts every party in the chat channels picked beside it (one or more), and tells the members (Settings). Raid check and Post assignments first show where they go and who gets a tell: Send or Cancel.');
     vc.section('WITHOUT THE ADDON');
     vc.note('Players without the addon sign up by sending the leader a tell. Each job is written JOB.GEAR/SUB/SUB, best job first, with a space between jobs. For example they would type:');
     local leader = (raid.get() and raid.my_name()) or 'Leadername';
@@ -1424,7 +2140,8 @@ local function page_help()
         { '/roles', 'open or close this window' },
         { '/roles jobs WHM.B/SCH BLM/WHM', 'set your jobs, gear and subjobs' },
         { '/roles reply', 'send your jobs for the last raid check' },
-        { '/roles me', 'show your assignment' },
+        { '/roles confirm', 'open the raid check window: send your jobs to anyone (it shows when they are received)' },
+        { '/roles me', 'show your assignment (opens its window)' },
         { '/roles fight <name>', 'leader: start a raid with a saved fight' },
         { '/roles check | auto | post | nudge', 'leader: raid check, auto-fill, post, nudge' },
         { '/roles add <name> <jobs>', 'leader: register someone by hand' },
@@ -1436,10 +2153,64 @@ end
 --------------------------------------------------------------------------------
 -- The pop-ups
 --------------------------------------------------------------------------------
+--- One line about a send ([RR:GOT] confirmation): text, colour. nil when nothing was sent this session.
+send_status_line = function ()
+    local a = raid.send_status();
+    if a == nil then return nil; end
+    local who = a.leader or a.from or 'the leader';
+    if a.state == 'sending' then
+        return ('Sending tell %d of %d to %s...'):format(math.min(a.sent + 1, a.n), a.n, a.party and 'party chat' or who), C.gold;
+    elseif a.state == 'waiting' then
+        return ('All %d tells sent. Waiting for %s to confirm...'):format(a.n, who), C.dim;
+    elseif a.state == 'done' then
+        return ('Confirmed: %s got all %d tells. Your %d jobs are on their board.'):format(who, a.n, a.jobs), C.good;
+    elseif a.state == 'partial' then
+        return ('%s got only %d of %d tells (missing part %s).'):format(who, a.got or 0, a.n, tostring(a.missing or '?'):gsub('%.', ', ')), C.bad;
+    elseif a.state == 'missed' then
+        return ('%s did not get your tells (offline or zoning).'):format(who), C.bad;
+    elseif a.state == 'timeout' then
+        return ('No confirmation from %s. The tells went out, but their raid board may be closed, or they run Raid Roles older than 1.4.0.'):format(who), C.gold;
+    end
+    return nil;
+end
+
+local function page_sending()
+    local a = raid.send_status();
+    if a == nil then watching = false; return; end
+    local busy = a.state == 'sending' or a.state == 'waiting';
+    vc.title(a.state == 'done' and 'Jobs received' or (busy and 'Sending your jobs' or 'Not confirmed'));
+    imgui.TextColored(C.dim, ('To %s  -  %d job%s in %d tell%s'):format(a.leader or 'party chat', a.jobs, a.jobs == 1 and '' or 's', a.n, a.n == 1 and '' or 's'));
+    imgui.Dummy({ 1, z(6) });
+    local txt, col = send_status_line();
+    pcall(imgui.PushTextWrapPos, 0);
+    imgui.TextColored(col or C.text, txt or '');
+    pcall(imgui.PopTextWrapPos);
+    if a.state == 'sending' then vc.progress(a.sent / math.max(1, a.n));
+    elseif a.state == 'waiting' then vc.progress(1); end
+    imgui.Dummy({ 1, z(8) });
+    if not busy and a.state ~= 'done' and a.leader then
+        if vc.button('Send again', 'primary') then raid.send_jobs(a.leader, a.id ~= '*' and a.id or nil); end
+        imgui.SameLine();
+    end
+    if vc.button(busy and 'Hide' or 'Close') then watching = false; pwin.open[1] = false; end
+    if busy then tip('The send keeps going; My Jobs shows when it is confirmed'); end
+end
+
+--- Shows the send's progress in the prompt window.
+function ui.watch_send()
+    watching = true;
+    pwin.open[1] = true;
+end
+
 local function page_prompt()
-    local p = raid.pending;
+    if watching then page_sending(); return; end
+    local p = raid.pending or manual;
     if p == nil then pwin.open[1] = false; return; end
-    if p.join then
+    local function done() raid.pending, manual = nil, nil; pwin.open[1] = false; end
+    if p.manual then
+        vc.title('Send my jobs');
+        imgui.TextColored(C.dim, 'Are these the jobs you can play? Pick who gets them below.');
+    elseif p.join then
         vc.title('You joined an alliance');
         imgui.TextColored(C.dim, 'Are these still the jobs you can play?');
     else
@@ -1461,24 +2232,94 @@ local function page_prompt()
         end
     end
     imgui.Dummy({ 1, z(8) });
-    local can_send = #jobs > 0 and p.leader ~= nil and p.id ~= nil;
-    if can_send then
-        if vc.button(p.join and 'Looks good - send to ' .. p.leader or 'Send these', 'primary') then raid.reply(p); pwin.open[1] = false; end
+
+    -- who gets the jobs: the leader by default; type a name or pick one from the party / alliance
+    if send_for ~= p then
+        send_for = p;
+        send_to[1] = p.leader or raid.known_leader() or '';
+    end
+    if #jobs > 0 then
+        pcall(imgui.AlignTextToFramePadding);
+        imgui.TextColored(C.dim, 'Send to');
         imgui.SameLine();
-    elseif p.join and #jobs > 0 then
-        if vc.button('Looks good', 'primary') then raid.pending = nil; pwin.open[1] = false; end
+        input('##rr_sendto', send_to, 160, 'Leader\'s name');
+        tip('Type a name, or pick one from your party or alliance');
+        imgui.SameLine();
+        if vc.button('Pick from party') then imgui.OpenPopup('##rr_sendto_pick'); end
+        tip('Everyone in your party and alliance');
+        if imgui.BeginPopup('##rr_sendto_pick') then
+            local me = raid.my_name();
+            local lead = p.leader or raid.known_leader();
+            if lead and lead ~= me then
+                imgui.TextColored(C.mute, 'LEADER');
+                if imgui.Selectable(lead .. '##sl', raid.cap(send_to[1]) == lead) then send_to[1] = lead; end
+            end
+            local a = raid.alliance();
+            local blocks = { {}, {}, {} };
+            for name, m in pairs(a) do
+                if name ~= me and blocks[m.block] then table.insert(blocks[m.block], { name = name, m = m }); end
+            end
+            local any = false;
+            for b, list in ipairs(blocks) do
+                if #list > 0 then
+                    any = true;
+                    table.sort(list, function (x, y) return x.m.idx < y.m.idx; end);
+                    imgui.TextColored(C.mute, b == 1 and 'YOUR PARTY' or ('PARTY %d'):format(b));
+                    for _, e in ipairs(list) do
+                        local job = e.m.job and ('  ' .. e.m.job .. (e.m.sub and ('/' .. e.m.sub) or '')) or '';
+                        if imgui.Selectable(('%s%s##sp%s'):format(e.name, job, e.name), raid.cap(send_to[1]) == e.name) then send_to[1] = e.name; end
+                    end
+                end
+            end
+            if not any and not (lead and lead ~= me) then imgui.TextColored(C.mute, 'Nobody else in your party.'); end
+            imgui.EndPopup();
+        end
+        imgui.Dummy({ 1, z(4) });
+    end
+
+    local to = raid.cap(send_to[1] or '');
+    if #jobs > 0 and to ~= '' then
+        local label = ((p.join or p.manual) and 'Looks good - send to ' or 'Send these to ') .. to;
+        if vc.button(label, 'primary') then
+            -- the raid id only means something to the leader who sent the check; anyone else gets '*'
+            -- (whatever raid they are running)
+            local id = (to == p.leader) and p.id or nil;
+            if raid.send_jobs(to, id) then
+                raid.pending, manual = nil, nil;
+                if to == raid.my_name() then pwin.open[1] = false; else ui.watch_send(); end   -- your own board: no tells to watch
+            end
+        end
+        imgui.SameLine();
+    elseif (p.join or p.manual) and #jobs > 0 then
+        if vc.button('Looks good', 'primary') then done(); end
+        tip('Close this without sending (type a name above to send your jobs)');
         imgui.SameLine();
     end
     if vc.button('Edit my jobs') then win.open[1] = true; win.page = 'jobs'; pwin.open[1] = false; end
     imgui.SameLine();
-    if vc.button('Not now') then raid.pending = nil; pwin.open[1] = false; end
+    if vc.button('Not now') then done(); end
 end
 
 local function page_banner()
+    local w = raid.waiting();
+    if w then
+        draw_waiting(w, 22);
+        imgui.Dummy({ 1, z(8) });
+        if vc.button('Close') then awin.open[1] = false; end
+        return;
+    end
     local m = raid.mine();
     local head, has_job = nil, false;
     if m then head, has_job = my_role(m); end
-    if head == nil then awin.open[1] = false; return; end
+    if head == nil then   -- opened by hand with no assignment yet
+        vc.title('No assignment yet');
+        imgui.TextColored(C.dim, 'When the leader posts the parties, your party and job show here.');
+        imgui.Dummy({ 1, z(8) });
+        if vc.button('Send my jobs') then ui.open_prompt(); awin.open[1] = false; end
+        imgui.SameLine();
+        if vc.button('Close') then awin.open[1] = false; end
+        return;
+    end
     imgui.TextColored(C.dim, ('%s  -  from %s'):format(m.fight or 'Raid', m.leader or '?'));
     big(head:sub(1, 1) .. head:sub(2):lower(), has_job and C.text or C.mute, 26);
     if has_job then
@@ -1487,6 +2328,7 @@ local function page_banner()
         if (m.sub or '') ~= '' then imgui.SameLine(); big('/ ' .. m.sub, C.teal, 26); end
         if m.standby then imgui.TextColored(C.dim, 'Stay ready: the leader will call you in if a slot opens.');
         elseif m.party == data.OH then imgui.TextColored(C.dim, 'Heal from outside the alliance: do not join a party.');
+        elseif m.party == data.OA then imgui.TextColored(C.dim, 'Outside add: stay out of the alliance.');
         elseif m.label and m.label ~= '' then imgui.TextColored(C.teal, m.label); end
         local cur, cur_sub = raid.my_job(), raid.my_sub();
         local now = data.job_sub(cur or '?', cur_sub);
@@ -1495,9 +2337,15 @@ local function page_banner()
     else
         imgui.TextColored(C.dim, 'You are registered but have no role yet.');
     end
+    draw_party_lead(m);
     imgui.Dummy({ 1, z(6) });
     if not m.acked then
-        if vc.button('Got it', 'primary') then raid.ack(); awin.open[1] = false; end
+        if vc.button('Got it', 'primary') then raid.ack(); end   -- confirms; the window stays open
+        tip('Tells the leader you have your assignment (Close closes this window)');
+        imgui.SameLine();
+    else
+        pcall(imgui.AlignTextToFramePadding);
+        imgui.TextColored(C.good, 'Confirmed');
         imgui.SameLine();
     end
     if vc.button('Whole raid') then win.open[1] = true; win.page = 'mine'; awin.open[1] = false; end
@@ -1510,12 +2358,12 @@ end
 --------------------------------------------------------------------------------
 local PAGES = {
     jobs = page_jobs, mine = page_mine,
-    board = page_board, roll = page_roll, fights = page_fights, zerg = page_zerg,
+    board = page_board, roll = page_roll, tells = page_tells, fights = page_fights, zerg = page_zerg,
     pops = pui.page_pops, pophist = pui.page_history,
     settings = page_settings, help = page_help,
 };
 local SUB = {
-    jobs = 'My Jobs', mine = 'My Assignment', board = 'Raid Board', roll = 'Roll Call',
+    jobs = 'My Jobs', mine = 'My Assignment', board = 'Raid Board', roll = 'Roll Call', tells = 'Tell Lists',
     fights = 'Fights', zerg = 'Zerg', pops = 'Pop Rolls', pophist = 'Pop History',
     settings = 'Settings', help = 'Help',
 };
@@ -1525,9 +2373,15 @@ local function sidebar(nav)
     if nav.head('star', 'My Jobs', win.page == 'jobs') then win.page = 'jobs'; end
     nav.tip('Pick the jobs you can play');
     if nav.head('equip', 'My Assignment', win.page == 'mine') then win.page = 'mine'; end
+    if nav.item('Send my jobs...', pwin.open[1]) then ui.open_prompt(); end
+    nav.tip('Open the raid check window: confirm your jobs and send them to a leader');
+    if nav.item('Assignment pop-up', awin.open[1]) then if awin.open[1] then awin.open[1] = false; else ui.open_banner(); end end
+    nav.tip('Open the small window with your party and job');
     nav.caption('LEADER');
     if nav.head('widget', 'Raid Board', win.page == 'board') then win.page = 'board'; end
     if nav.head('list', 'Roll Call', win.page == 'roll') then win.page = 'roll'; end
+    if nav.item('Tell Lists', win.page == 'tells') then win.page = 'tells'; end
+    nav.tip('Saved lists of names the raid check is told to, each checked or not');
     if nav.head('files', 'Fights', win.page == 'fights') then win.page = 'fights'; end
     if nav.head('spark', 'Zerg', win.page == 'zerg') then win.page = 'zerg'; end
     nav.tip('Bard and corsair rotation through the parties');
@@ -1546,6 +2400,10 @@ function ui.init()
     raid.events.on_assigned = function ()
         if store.me.cfg.popup then awin.open[1] = true; end
     end
+    raid.events.on_ended = function ()   -- the raid is over: its pop-ups close
+        awin.open[1] = false;
+        pwin.open[1] = false;
+    end
     raid.events.on_zerg = function ()
         if store.me.cfg.popup then win.open[1] = true; win.page = 'mine'; end
     end
@@ -1559,6 +2417,20 @@ end
 
 function ui.show_banner() awin.open[1] = true; end
 function ui.show_prompt() pwin.open[1] = true; end
+
+--- Opens the raid check window by hand: a waiting check if there is one, else "Send my jobs"
+--- to the last leader (the Send to box picks anyone else).
+function ui.open_prompt()
+    if raid.pending == nil then
+        local lead, id = raid.known_leader();
+        manual = { manual = true, leader = lead, id = id };
+        send_for = nil;   -- fill the Send to box again
+    end
+    pwin.open[1] = true;
+end
+
+--- Opens the assignment window (it says so when there is no assignment yet).
+function ui.open_banner() awin.open[1] = true; end
 
 function ui.render()
     if store.me == nil then return; end

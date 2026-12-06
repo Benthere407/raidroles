@@ -7,7 +7,7 @@ local data = {};
 
 -- This copy's version (also addon.version). Members send it with their sign-up and confirmation,
 -- so the leader can see who runs an older copy and fall back for them (see raid.lua: compatibility).
-data.VERSION = '1.3.0';
+data.VERSION = '1.4.0';
 
 --- Is version string `v` ('1.2.0') at least `want`? A missing version (copies before 1.1.0 did
 --- not send one) counts as '1.0.0'.
@@ -66,8 +66,9 @@ function data.gear_cost(id) local g = data.GEAR_BY[id or '']; return g and g.cos
 data.MAX_PARTIES = 3;
 data.SB = data.MAX_PARTIES + 1;   -- the standby party's number on the board
 data.OH = data.MAX_PARTIES + 2;   -- the outside heal party's number (healers outside the alliance)
-data.LAST = data.OH;
-data.SB_SLOTS = 12;               -- standby holds two lists of 6 (1-6 and 7-12)
+data.OA = data.MAX_PARTIES + 3;   -- the outside add party's number (a group outside the alliance; 1.4.0)
+data.LAST = data.OA;
+data.SB_SLOTS = 6;                -- standby: 6, in order (12 before 1.4.0: 7-12 is now Outside Add)
 
 --- How many slots a board section has.
 function data.nslots(p) return (p == data.SB) and data.SB_SLOTS or data.SLOTS; end

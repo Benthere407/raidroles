@@ -66,8 +66,12 @@ store.DEFAULT_CFG = {
     poll_reply  = 'ask',        -- on a raid check: 'ask' (show a confirm window), 'auto' (reply), 'off'
     popup       = true,         -- show the assignment window when an assignment arrives
     check_join  = true,         -- on joining an alliance, ask to check your jobs
+    debug_chat  = false,        -- debug: hide nothing (every tell, echo and "not received" line shows in chat)
     hide_proto  = true,         -- hide the addon's own tells ([RR:REG], [RR:ACK]) from the chat log
     bot         = true,         -- leader: answer '!rr' tells from players without the addon
+    post_to     = '',           -- leader: where assignments are posted, any of 'p,l,l2' ('' = `channel`)
+    call_to     = '',           -- leader: where the raid check goes, any of 'p,l,l2,tells' ('' = as before 1.4.0: call_tells or channel)
+    call_tells  = false,        -- leader: the raid check goes by tell to the tell list (store.me.tell_list), not to `channel`
     ui_scale    = 1,
 };
 
@@ -123,6 +127,7 @@ function store.load_char(name)
         me.subs = map;
     end
     me.note = type(me.note) == 'string' and me.note or '';
+    me.tell_list = type(me.tell_list) == 'table' and me.tell_list or {};   -- leader: names the raid check is told to
     store.char = name;
     store.me = me;
     return true;

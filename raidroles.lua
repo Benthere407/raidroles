@@ -1,6 +1,6 @@
 addon.name    = 'raidroles';
 addon.author  = 'Benthere';
-addon.version = '1.3.0';   -- keep in step with data.VERSION
+addon.version = '1.4.0';   -- keep in step with data.VERSION
 addon.desc    = 'Raid / alliance job sign-up and party assignment: members register the jobs they can play, leaders build the parties and post them.';
 
 require('common');
@@ -24,6 +24,8 @@ local function try_ready()
         ui.init();
         pwidget.open_main = function () ui.toggle('pops'); end
         pwidget.open_roles = function () ui.toggle(); end
+        pwidget.open_prompt = function () ui.open_prompt(); end
+        pwidget.open_banner = function () ui.open_banner(); end
         ready = true;
     end
     return ready;
@@ -45,6 +47,7 @@ end);
 ashita.events.register('d3d_present', 'raidroles_present', function ()
     if not try_ready() then return; end
     raid.tick();
+    pcall(raid.sea_poll);
     pcall(pops.tick);
     local now = os.clock();
     if now >= next_second then
@@ -64,8 +67,8 @@ ashita.events.register('text_in', 'raidroles_text_in', function (e)
 end);
 
 local function help()
-    raid.say('/roles (or /raid, /raidroles)  - open the window.   /roles jobs WHM.B/SCH/RDM BLM/WHM  - jobs best first, .B/.G/.T gear, /subjobs.   /roles reply  - answer the raid check.   /roles me  - your assignment.');
-    raid.say('Leader: /roles fight <name>, /roles check, /roles auto, /roles post, /roles nudge, /roles add <name> <jobs>, /roles board, /roles roll.');
+    raid.say('/roles (or /raid, /raidroles)  - open the window.   /roles jobs WHM.B/SCH/RDM BLM/WHM  - jobs best first, .B/.G/.T gear, /subjobs.   /roles reply  - answer the raid check.   /roles confirm  - open the raid check window (send your jobs).   /roles me  - your assignment (opens its window).');
+    raid.say('Leader: /roles fight <name>, /roles check, /roles auto, /roles post, /roles nudge, /roles add <name> <jobs>, /roles board, /roles roll, /roles sea <name> (search server look-up).');
     raid.say('Pop Rolls: /pops (or /roles pops)  - open.   /pops start [sec] | stop | cancel | call | next | back | post [p|l|l2|s|sh] | each <n> | count <name> <n> | add <name> [roll] [spot] | remove <name> | move <name> <spot> | sort | reset | clear | history | dice [show|hide|open|close]');
 end
 
@@ -153,20 +156,24 @@ ashita.events.register('command', 'raidroles_command', function (e)
             raid.say('Your jobs: ' .. (#store.me.jobs > 0 and data.signup_pretty(store.me.jobs, store.me.subs, store.me.gear) or '(none)'));
         else
             store.me.jobs, store.me.subs, store.me.gear = jobs, subs, gear;
-            if raid.get() then raid.add_self(); end
+            raid.refresh_self();
             store.save();
             raid.say('Saved your jobs: ' .. data.signup_pretty(store.me.jobs, store.me.subs, store.me.gear));
         end
+    elseif sub == 'sea' then
+        raid.sea(args[3]);
     elseif sub == 'reply' then
         if raid.pending then raid.reply(); else raid.warn('No raid check to answer.'); end
-    elseif sub == 'me' then
+    elseif sub == 'me' or sub == 'assignment' then
         local m = raid.mine();
         if m and m.party then
             raid.say(('%s: Party %d (%s) as %s - leader %s'):format(m.fight or 'Raid', m.party, m.label or '', m.job or '?', m.leader or '?'));
-            ui.show_banner();
         else
             raid.say('No assignment yet.');
         end
+        ui.open_banner();
+    elseif sub == 'confirm' or sub == 'sendjobs' then
+        ui.open_prompt();
     elseif sub == 'fight' or sub == 'start' then
         local want = rest:lower();
         local pick = nil;
@@ -198,7 +205,11 @@ ashita.events.register('command', 'raidroles_command', function (e)
     elseif sub == 'roll' then
         ui.toggle('roll');
     elseif sub == 'end' then
-        raid.end_session(); raid.say('Raid ended.');
+        if raid.get() then
+            raid.end_session(true); raid.say('Raid ended.');
+        else
+            raid.clear_mine(); raid.say('No raid running: your saved assignment is cleared.');
+        end
     else
         help();
     end
