@@ -62,7 +62,10 @@ Job sign-up and party assignment for alliance and party events, in Vanacore-styl
    to change it. Lock a slot so auto-fill leaves it. Each slot shows the member's current job/subjob
    and alliance party.
 3. The board shows two sections per row: Party 1 | Party 2, Party 3 | **Outside Heal**, **Standby** | **Outside Add**
-   (standby holds 6, in order). Outside Heal is for healers
+   (standby holds 6, in order). Click a section's title (**PARTY 1 ... v**, **STANDBY v**, ...) to swap it with any
+   other party, Standby, Outside Heal or Outside Add: pick Party 3 there and the BLM party becomes Party 1, its slot
+   jobs, members, locks and party leader moving with it. Each place stays what it is (Standby is still standby).
+   Outside Heal is for healers
    outside the alliance (2 Healer slots by default, filled after the parties). **Outside Add** is a group of 6 outside
    the alliance: its slots start unused, so pick a job for each slot you want filled. Auto-fill goes parties, outside
    heal, outside add, then standby, and members placed there are told "Outside Add". A member's name is green when they

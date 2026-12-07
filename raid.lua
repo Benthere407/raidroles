@@ -1020,6 +1020,37 @@ function raid.set_party_leader(p, name)
     store.save();
 end
 
+--- Swaps two sections of the board (the parties, Standby, Outside Heal, Outside Add): their slot jobs, label,
+--- the members in them, locks and party leader all move together, so "Party 1" can be the BLM party instead of
+--- the tank party, or the outside heal group can trade places with a party. Each place keeps what it is
+--- (Standby stays standby, and so on). A party that ends up with a plain 'Party N' or a section's own name is
+--- renamed to its number. Standby has no party leader, so one moved there is dropped.
+local SECTION_NAMES = { Standby = true, ['Outside Heal'] = true, ['Outside Add'] = true };
+function raid.swap_parties(a, b)
+    local r = raid.get();
+    if r == nil or a == b then return; end
+    if a < 1 or b < 1 or a > data.LAST or b > data.LAST then return; end
+    local function kind(c) return { c.standby, c.outside, c.outside_add }; end
+    local ka, kb = kind(r.comp[a]), kind(r.comp[b]);
+    r.comp[a], r.comp[b] = r.comp[b], r.comp[a];
+    r.assign[a], r.assign[b] = r.assign[b], r.assign[a];
+    for _, x in ipairs({ { a, ka }, { b, kb } }) do
+        local p, k = x[1], x[2];
+        local c = r.comp[p];
+        c.standby, c.outside, c.outside_add = k[1], k[2], k[3];
+        if p <= data.MAX_PARTIES then
+            local l = c.label or '';
+            if l == '' or SECTION_NAMES[l] or l:match('^Party %d+$') then c.label = 'Party ' .. p; end
+        end
+        for s = 1, data.nslots(p) do r.assign[p][s] = r.assign[p][s] or blank_cell(); end
+    end
+    r.leads = r.leads or {};
+    local la, lb = tostring(a), tostring(b);
+    r.leads[la], r.leads[lb] = r.leads[lb], r.leads[la];
+    r.leads[tostring(SB)] = nil;
+    store.save();
+end
+
 --- What a party is called in the leader tells: 'Party 1 (Tank Party)', 'Outside Heal', 'Outside Add'.
 local function party_title(r, p)
     if p == OH then return 'Outside Heal'; end

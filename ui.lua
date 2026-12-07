@@ -1008,18 +1008,48 @@ local function draw_party(r, p, ally, from, to)
         end
     end
     local nb = 0; for _ in pairs(blocks) do nb = nb + 1; end
+    local function place_name(q)
+        local c = r.comp[q];
+        if c.standby then return 'Standby'; end
+        if c.outside_add then return 'Outside Add'; end
+        if c.outside then return 'Outside Heal'; end
+        local lbl = c.label or '';
+        return ('Party %d%s'):format(q, (lbl ~= '' and lbl ~= ('Party ' .. q)) and ('  ' .. lbl) or '');
+    end
     if party.standby then
-        vc.section('STANDBY', ('%d/%d  -  in this order'):format(nf, to - from + 1));
+        vc.section('STANDBY  v', ('%d/%d  -  in this order'):format(nf, to - from + 1));
     elseif party.outside_add then
-        vc.section('OUTSIDE ADD', ('%d/%d  -  outside the alliance'):format(nf, data.SLOTS));
+        vc.section('OUTSIDE ADD  v', ('%d/%d  -  outside the alliance'):format(nf, data.SLOTS));
     elseif party.outside then
-        vc.section('OUTSIDE HEAL', ('%d/%d  -  outside the alliance'):format(nf, data.SLOTS));
+        vc.section('OUTSIDE HEAL  v', ('%d/%d  -  outside the alliance'):format(nf, data.SLOTS));
     else
         local right = ('%d/%d'):format(nf, data.SLOTS);
         if nb > 1 then right = right .. '  -  split up';
         elseif n_in > 0 and n_in == nf then right = right .. '  -  together';
         elseif n_in > 0 then right = right .. ('  -  %d in ally'):format(n_in); end
-        vc.section(('PARTY %d  %s'):format(p, (party.label or ''):upper()), right);
+        vc.section(('PARTY %d  %s  v'):format(p, (party.label or ''):upper()), right);
+    end
+    -- click the section's title: pick which section's slot jobs and members go here (the two swap)
+    local here = place_name(p);
+    local hov = false;
+    pcall(function() hov = imgui.IsItemHovered(); end);
+    if hov then
+        tip('Click to swap: pick the section whose slot jobs and members should be ' .. here .. ' instead');
+        local clicked = false;
+        pcall(function() clicked = imgui.IsMouseClicked(0); end);
+        if clicked then imgui.OpenPopup('##pswap' .. p); end
+    end
+    if imgui.BeginPopup('##pswap' .. p) then
+        imgui.TextColored(C.dim, here .. ' gets the slot jobs and members of:');
+        for q = 1, data.LAST do
+            local n = 0;
+            for _, c in ipairs(r.assign[q] or {}) do if c.name ~= '' then n = n + 1; end end
+            local text = ('%s  (%d member%s)'):format(place_name(q), n, n == 1 and '' or 's');
+            if imgui.Selectable(text .. '##psw' .. p .. '_' .. q, q == p) and q ~= p then
+                raid.swap_parties(p, q);
+            end
+        end
+        imgui.EndPopup();
     end
 
     local base = imgui.GetCursorPosX();
