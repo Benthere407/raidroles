@@ -30,6 +30,7 @@ ui.win = win;
 
 local sel_fight = 1;                 -- the fight picked on the Fights page
 local sel_roll  = nil;               -- the member picked on Roll Call
+local roll_pair, roll_pair_for = { '' }, nil;   -- Roll Call: the picked member's main / alt box
 local buf_fight_name = { '' };
 local buf_add_name, buf_add_jobs = { '' }, { '' };
 local buf_notes = { '' };
@@ -480,11 +481,34 @@ local function send_bar()
     tip('Posts your jobs in party chat for everyone to read (a leader in the party with the addon registers you too)');
 end
 
+local buf_pair = { nil };   -- My Jobs: your main / alt
+
+--- Your other character: the leader's auto-fill puts the two of you in the same party.
+local function pair_bar()
+    if buf_pair[1] == nil then buf_pair[1] = raid.my_pair(); end
+    imgui.TextColored(C.dim, 'Main / alt');
+    imgui.SameLine(z(70));
+    if input('##mypair', buf_pair, 180, 'your other character') then raid.set_my_pair(buf_pair[1]); end
+    tip('Your other character (your main or your alt). It goes with your jobs, and auto-assign puts the two of you\n'
+        .. 'in the same party, each on the job that suits the party best. Setting it on one character is enough.');
+    local other = raid.my_pair();
+    imgui.SameLine();
+    if other ~= '' then
+        imgui.TextColored(C.teal, ('Same party as %s'):format(other));
+        imgui.SameLine();
+        if vc.button('Clear##pairclr') then buf_pair[1] = ''; raid.set_my_pair(''); end
+        tip('No main / alt: auto-assign places you on your own');
+    else
+        imgui.TextColored(C.mute, 'none: you are placed on your own');
+    end
+end
+
 local function page_jobs()
     vc.title('My Jobs', 'the jobs you are willing to play, best first');
     local jobs = store.me.jobs;
     job_sets_bar();
     send_bar();
+    pair_bar();
 
     vc.section('1  PICK YOUR MAIN JOBS', ('%d picked'):format(#jobs));
     local rank = job_grid('jb', jobs, function (nl)
@@ -1109,6 +1133,52 @@ local function draw_party(r, p, ally, from, to)
     end
 end
 
+local buf_lineup = { '' };
+local lineup_note = nil;   -- the last save / load result, shown in the pop-up
+
+--- Raid Board > Lineups: save the board under a name with its fight, or load / delete a saved one.
+local function lineups_popup()
+    if not imgui.BeginPopup('##lineups') then return; end
+    local f = raid.fight_entry();
+    imgui.TextColored(C.gold, 'Lineups' .. (f and (' for ' .. f.name) or ''));
+    if f == nil then
+        imgui.TextColored(C.bad, 'This raid\'s fight is not saved on Fights, so its lineups cannot be kept.');
+        imgui.EndPopup();
+        return;
+    end
+    imgui.TextColored(C.dim, 'A lineup keeps the board: the parties, their slot jobs and who plays what.');
+    input('##luname', buf_lineup, 200, 'name (empty = today)');
+    imgui.SameLine();
+    if vc.button('Save board##lusave', 'primary') then
+        local _, msg = raid.save_lineup(buf_lineup[1]);
+        lineup_note = msg;
+        buf_lineup[1] = '';
+    end
+    tip('Saves the board as a lineup of this fight (the same name replaces it)');
+    local list = raid.lineups();
+    if #list == 0 then
+        imgui.TextColored(C.mute, 'No lineups saved for this fight yet.');
+    end
+    for i, l in ipairs(list) do
+        pcall(imgui.AlignTextToFramePadding);
+        imgui.TextColored(C.text, l.name or '?');
+        imgui.SameLine(z(170));
+        imgui.TextColored(C.dim, ('%s  -  %d people'):format(l.t and os.date('%b %d', l.t) or '', raid.lineup_size(l)));
+        imgui.SameLine(z(300));
+        if vc.button('Load##lul' .. i, 'primary') then local _, msg = raid.load_lineup(i, true); lineup_note = msg; end
+        tip('Puts this lineup on the board, everyone locked in their slot and job. Anyone not signed up yet is\n'
+            .. 'signed up with the jobs they had then (a raid check later updates them).');
+        imgui.SameLine();
+        if vc.button('Signed-up only##lus' .. i) then local _, msg = raid.load_lineup(i, false); lineup_note = msg; end
+        tip('The same, but only for people already signed up for this raid: the others\' slots stay open');
+        imgui.SameLine();
+        if vc.button('x##lud' .. i, 'danger') then raid.delete_lineup(i); lineup_note = 'Deleted ' .. (l.name or '?') .. '.'; break; end
+        tip('Deletes this lineup');
+    end
+    if lineup_note then wrapped(C.teal, lineup_note); end
+    imgui.EndPopup();
+end
+
 local function page_board()
     local r = raid.get();
     if r == nil then
@@ -1153,7 +1223,11 @@ local function page_board()
     imgui.SameLine();
     chan_toggles('postto', POST_OPTS, raid.post_set(), raid.toggle_post, 'post');
     -- the session, at the right of the same row
-    vc.right(176);
+    vc.right(250);
+    if vc.button('Lineups##lu') then imgui.OpenPopup('##lineups'); end
+    tip('Save this board for the fight, or put a saved one back');
+    lineups_popup();
+    imgui.SameLine();
     if vc.button('Change fight') then win.page = 'fights'; end
     tip('Pick another fight for this raid (registrations are kept)');
     imgui.SameLine();
@@ -1213,6 +1287,17 @@ local function page_board()
         imgui.SameLine();
         if vc.button(('Post changes (%d)##postchg'):format(#changes), 'primary') then ask_send('changes'); end
         tip('Tells only these people their new assignment (and the party leader tells of the parties that changed); you confirm first');
+    end
+
+    -- main / alt kept apart (placed by hand, or auto-assign found no way to group them)
+    local splits = raid.split_groups();
+    if #splits > 0 then
+        local lines = {};
+        for _, g in ipairs(splits) do lines[#lines + 1] = g.where; end
+        imgui.SameLine(0, z(10));
+        chip(('Main / alt split: %d##split'):format(#splits), vc.alpha(C.gold, 0.45));
+        tip('Linked characters in different parties:\n' .. table.concat(lines, '\n')
+            .. '\nMove them together by hand, or Auto-assign (it groups them when their jobs fit one party).');
     end
 
     -- the sections two to a row: Party 1 | Party 2, Party 3 | Outside Heal, Standby | Outside Add
@@ -1655,6 +1740,12 @@ local function page_roll()
             pcall(imgui.AlignTextToFramePadding);
             local out = e.reg and e.reg.out;
             imgui.TextColored(out and C.mute or C.text, name);
+            local linked = e.reg and raid.linked_with(name);
+            if linked then
+                imgui.SameLine(0, z(4));
+                imgui.TextColored(C.teal, '&');
+                tip(('%s is linked with %s: auto-assign keeps them in the same party'):format(name, table.concat(linked, ', ')));
+            end
             imgui.SameLine(lx + z(COLS[2]));
             local full = e.reg and data.signup_pretty(e.reg.jobs, e.reg.subs, e.reg.gear) or '-';
             imgui.TextColored(C.dim, vc.fit_text(full, z(300)));
@@ -1697,6 +1788,16 @@ local function page_roll()
         tip('Sitting out keeps them in the raid but off the board');
         imgui.SameLine();
         if vc.button('Tell assignment') then if not raid.tell_assignment(sel_roll) then raid.warn(sel_roll .. ' has no slot.'); end end
+        -- main / alt: the member sets it on My Jobs; the leader can set it here too (players without the addon)
+        imgui.SameLine(0, z(16));
+        pcall(imgui.AlignTextToFramePadding);
+        imgui.TextColored(C.dim, 'Same party as');
+        imgui.SameLine();
+        if roll_pair_for ~= sel_roll then roll_pair_for = sel_roll; roll_pair[1] = rawget(m, 'pair') or ''; end
+        input('##rollpair', roll_pair, 120, 'main / alt');
+        tip('Their other character (main or alt): auto-assign keeps the two in one party. Empty + Set unlinks them.');
+        imgui.SameLine();
+        if vc.button('Set##rollpairset') then raid.set_pair(sel_roll, roll_pair[1]); end
     elseif sel_roll then
         imgui.TextColored(C.acc, sel_roll);
         imgui.SameLine();

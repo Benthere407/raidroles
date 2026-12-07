@@ -127,6 +127,7 @@ function store.load_char(name)
         me.subs = map;
     end
     me.note = type(me.note) == 'string' and me.note or '';
+    me.pair = type(me.pair) == 'string' and me.pair or '';   -- my main / alt: put in the same party as me
     me.tell_list = type(me.tell_list) == 'table' and me.tell_list or {};   -- leader: names the raid check is told to
     store.char = name;
     store.me = me;

@@ -17,6 +17,8 @@ addon can still read it. Lines carry a tag the addon reads: [RR:KIND:field:field
     tells - member to leader
       [RR:REG:<id>:<name>:<i>/<n>] WHM.B/SCH/RDM BLM/WHM           my jobs, best first: .B/.G/.T gear (BIS, GOOD,
                                                                    TEMU), then up to 5 subjobs; part i of n
+                                                                   (1.4.1: ...:v<version>:<other> = my main / alt,
+                                                                   to be put in the same party; empty = none)
       [RR:ACK:<id>:<name>] Ready ...                               I have seen my assignment
     tells - leader to member
       [RR:GOT:<id>:<name>:<got>/<n>:<missing>] ...                 I got <got> of your <n> REG tells (missing: '2.3')
@@ -606,7 +608,9 @@ function raid.add_self()
     local r, me = raid.get(), raid.my_name();
     if r == nil or me == nil or #store.me.jobs == 0 then return; end
     local cur = r.roster[me];
-    r.roster[me] = { jobs = store.copy(store.me.jobs), subs = store.copy(store.me.subs or {}), gear = store.copy(store.me.gear or {}), src = 'self', addon = true, t = os.time(), ack = cur and cur.ack or false, out = cur and cur.out };
+    local pair = cap(rawget(store.me, 'pair') or '');
+    r.roster[me] = { jobs = store.copy(store.me.jobs), subs = store.copy(store.me.subs or {}), gear = store.copy(store.me.gear or {}), src = 'self', addon = true, t = os.time(), ack = cur and cur.ack or false, out = cur and cur.out,
+                     pair = pair ~= '' and pair or nil };
 end
 
 --------------------------------------------------------------------------------
@@ -629,7 +633,7 @@ local function remember(name, e)
     local o_first = old and tonumber(rawget(old, 'first')) or o_t;
     local o_count = old and tonumber(rawget(old, 'count')) or 1;
     raid.saved()[name] = { jobs = store.copy(e.jobs or {}), subs = store.copy(e.subs or {}), gear = store.copy(e.gear or {}),
-                           src = e.src, addon = e.addon, ver = e.ver, t = os.time(), first = old and o_first > 0 and o_first or os.time(),
+                           src = e.src, addon = e.addon, ver = e.ver, pair = rawget(e, 'pair'), t = os.time(), first = old and o_first > 0 and o_first or os.time(),
                            -- one sign-up arrives in several tells: those within a minute count once
                            count = old and ((os.time() - o_t < 60) and o_count or o_count + 1) or 1 };
 end
@@ -649,7 +653,7 @@ end
 function raid.move_up(name)
     local e = raid.saved()[name];
     if e == nil or raid.get() == nil then return false; end
-    return raid.register(name, store.copy(e.jobs), 'saved', e.addon, store.copy(e.subs), store.copy(e.gear));
+    return raid.register(name, store.copy(e.jobs), 'saved', e.addon, store.copy(e.subs), store.copy(e.gear), rawget(e, 'pair') or '');
 end
 
 --- Takes a member out of the running raid (and its slots); their sign-up stays saved.
@@ -665,13 +669,16 @@ function raid.forget(name)
     store.save();
 end
 
-function raid.register(name, jobs, src, addon, subs, gear)
+--- pair: their main / alt to keep in the same party (nil = keep what is known, '' = none).
+function raid.register(name, jobs, src, addon, subs, gear, pair)
     local r = raid.get();
     name = cap(name);
     if r == nil or name == '' then return false; end
     local cur = r.roster[name] or {};
+    if pair == nil then pair = rawget(cur, 'pair'); else pair = cap(pair); end
+    if pair == '' or pair == name then pair = nil; end
     r.roster[name] = { jobs = jobs, subs = subs or cur.subs or {}, gear = gear or cur.gear or {}, src = src,
-                       addon = addon or cur.addon or false, t = os.time(), ack = false, out = cur.out, ver = cur.ver };
+                       addon = addon or cur.addon or false, t = os.time(), ack = false, out = cur.out, ver = cur.ver, pair = pair };
     if src ~= 'self' then remember(name, r.roster[name]); end
     if r.mode == 'auto' and r.posted == false then raid.auto(); end
     store.save();
@@ -693,6 +700,75 @@ function raid.remove(name)
     r.roster[name] = nil;
     unplace(r, name);
     store.save();
+end
+
+--- Main / alt links --------------------------------------------------------------------------
+--- Your own other character (main or alt): sent with your jobs, so the leader keeps you together.
+function raid.my_pair() return cap(rawget(store.me, 'pair') or ''); end
+function raid.set_my_pair(name)
+    name = cap(name or '');
+    if name == raid.my_name() then name = ''; end
+    store.me.pair = name;
+    raid.refresh_self();
+    store.save();
+end
+
+--- Leader: links a member with their main / alt (other = '' unlinks them, both ways).
+function raid.set_pair(name, other)
+    local r = raid.get();
+    name, other = cap(name or ''), cap(other or '');
+    if r == nil or r.roster[name] == nil or other == name then return; end
+    local m = r.roster[name];
+    if other == '' then
+        local was = rawget(m, 'pair');
+        m.pair = nil;
+        for n, x in pairs(r.roster) do if rawget(x, 'pair') == name then x.pair = nil; end end
+        if was and r.roster[was] and rawget(r.roster[was], 'pair') == name then r.roster[was].pair = nil; end
+    else
+        m.pair = other;
+    end
+    local sv = raid.saved()[name];
+    if sv then sv.pair = m.pair; end
+    if r.mode == 'auto' and r.posted == false then raid.auto(); end
+    store.save();
+end
+
+--- The linked groups in this raid (each a sorted list of names; only members signed up count).
+function raid.pair_groups()
+    local r = raid.get();
+    if r == nil then return {}; end
+    return solver.groups(r.roster);
+end
+
+--- Who a member is linked with in this raid (a list of the others), or nil.
+function raid.linked_with(name)
+    for _, g in ipairs(raid.pair_groups()) do
+        for _, n in ipairs(g) do
+            if n == name then
+                local others = {};
+                for _, o in ipairs(g) do if o ~= name then others[#others + 1] = o; end end
+                return others;
+            end
+        end
+    end
+    return nil;
+end
+
+--- Linked groups the board has in different parties: { { names = {...}, where = 'A P1, B P2' } }.
+function raid.split_groups()
+    local out = {};
+    for _, g in ipairs(raid.pair_groups()) do
+        local seen, parts, first, split = {}, {}, nil, false;
+        for _, n in ipairs(g) do
+            local p = raid.slot_of(n);
+            if p then
+                parts[#parts + 1] = ('%s in %s'):format(n, (p == SB and 'Standby') or (p == OH and 'Outside Heal') or (p == OA and 'Outside Add') or ('Party ' .. p));
+                if first == nil then first = p; elseif p ~= first then split = true; end
+            end
+        end
+        if split then out[#out + 1] = { names = g, where = table.concat(parts, ', ') }; end
+    end
+    return out;
 end
 
 --- Sits a member out (or brings them back): out of every slot, but still registered.
@@ -769,6 +845,113 @@ function raid.set_slot(p, s, name)
         cell.sub = data.pick_sub(m, cell.job, want);
     end
     store.save();
+end
+
+--------------------------------------------------------------------------------
+-- Lineups: a finished board saved with its fight (in fights.json), to put back another night.
+-- { name, t, comp = the board's parties and slot jobs, cells = { { p, s, name, job, sub } },
+--   people = { [name] = their sign-up: jobs, subs, gear, pair } }
+--------------------------------------------------------------------------------
+
+--- The saved fight this raid was started from (by name), or nil.
+function raid.fight_entry()
+    local r = raid.get();
+    if r == nil then return nil; end
+    for _, f in ipairs(store.fights or {}) do
+        if f.name == r.fight then return f; end
+    end
+    return nil;
+end
+
+--- The lineups saved for this raid's fight (a list; empty when none, or no saved fight).
+function raid.lineups()
+    local f = raid.fight_entry();
+    if f == nil then return {}; end
+    if type(rawget(f, 'lineups')) ~= 'table' then f.lineups = {}; end
+    return f.lineups;
+end
+
+--- How many people a lineup places.
+function raid.lineup_size(l)
+    return type(l.cells) == 'table' and #l.cells or 0;
+end
+
+--- Saves the board as a lineup of this fight (the same name replaces that lineup). Returns ok, message.
+function raid.save_lineup(name)
+    local r, f = raid.get(), raid.fight_entry();
+    if r == nil then return false, 'Start a raid first.'; end
+    if f == nil then return false, ('"%s" is not a saved fight: save it on Fights first.'):format(r.fight or '?'); end
+    name = clean(name or '', 30);
+    if name == '' then name = os.date('%b %d %H:%M'); end
+    local l = { name = name, t = os.time(), comp = store.copy(r.comp), cells = {}, people = {} };
+    for p, party in ipairs(r.assign) do
+        for s, c in ipairs(party) do
+            if c.name ~= '' then
+                l.cells[#l.cells + 1] = { p = p, s = s, name = c.name, job = c.job or '', sub = c.sub or '' };
+                local m = r.roster[c.name];
+                if m then
+                    l.people[c.name] = { jobs = store.copy(m.jobs or {}), subs = store.copy(m.subs or {}),
+                                         gear = store.copy(m.gear or {}), addon = m.addon, pair = rawget(m, 'pair') };
+                end
+            end
+        end
+    end
+    if #l.cells == 0 then return false, 'The board is empty: place people first.'; end
+    local list = raid.lineups();
+    local at = #list + 1;
+    for i, x in ipairs(list) do if x.name == name then at = i; end end
+    list[at] = l;
+    store.save_fights();
+    return true, ('Saved lineup "%s" for %s: %d people.'):format(name, f.name, #l.cells);
+end
+
+--- Puts a lineup on the board: its parties and slot jobs, and everyone in their slot and job, locked.
+--- all = also sign up the ones not in this raid yet (from the lineup's copy of their jobs); otherwise
+--- only people already signed up are placed. Returns ok, message.
+function raid.load_lineup(i, all)
+    local r = raid.get();
+    local l = raid.lineups()[i];
+    if r == nil or l == nil then return false, 'No such lineup.'; end
+    if type(l.comp) == 'table' then
+        for p = 1, data.LAST do
+            if type(l.comp[p]) == 'table' then r.comp[p] = store.copy(l.comp[p]); end
+        end
+    end
+    r.assign = empty_grid();
+    local placed, brought, missing = 0, {}, {};
+    for _, c in ipairs(l.cells or {}) do
+        local p, s, name = tonumber(c.p), tonumber(c.s), cap(c.name or '');
+        local cell = p and s and r.assign[p] and r.assign[p][s];
+        if cell and name ~= '' then
+            if r.roster[name] == nil and all then
+                local e = (type(l.people) == 'table' and l.people[name]) or raid.saved()[name];
+                if e and e.jobs and #e.jobs > 0 then
+                    r.roster[name] = { jobs = store.copy(e.jobs), subs = store.copy(e.subs or {}), gear = store.copy(e.gear or {}),
+                                       src = 'saved', addon = e.addon or false, t = os.time(), ack = false, pair = rawget(e, 'pair') };
+                    brought[#brought + 1] = name;
+                end
+            end
+            if r.roster[name] then
+                r.roster[name].out = nil;
+                cell.name, cell.job, cell.sub, cell.lock = name, c.job or '', c.sub or '', true;
+                placed = placed + 1;
+            else
+                missing[#missing + 1] = name;
+            end
+        end
+    end
+    store.save();
+    local msg = ('Lineup "%s": %d placed (locked)'):format(l.name or '?', placed);
+    if #brought > 0 then msg = msg .. ('; signed up from the lineup: %s'):format(table.concat(brought, ', ')); end
+    if #missing > 0 then msg = msg .. ('; not signed up, left open: %s'):format(table.concat(missing, ', ')); end
+    return true, msg .. '.';
+end
+
+function raid.delete_lineup(i)
+    local list = raid.lineups();
+    if list[i] == nil then return; end
+    table.remove(list, i);
+    store.save_fights();
 end
 
 --- Changes a slot's job (the yellow requirement). Whoever is in it takes the new job: their best fit
@@ -1788,7 +1971,8 @@ local function reg_lines(id)
     local me = raid.my_name() or '?';
     local parts = data.signup_chunks(store.me.jobs, store.me.subs, store.me.gear, 64);
     local out = {};
-    for i, part in ipairs(parts) do out[i] = ('[RR:REG:%s:%s:%d/%d:v%s] %s'):format(id or '*', me, i, #parts, data.VERSION, part); end
+    local pair = raid.my_pair();
+    for i, part in ipairs(parts) do out[i] = ('[RR:REG:%s:%s:%d/%d:v%s:%s] %s'):format(id or '*', me, i, #parts, data.VERSION, pair, part); end
     return out;
 end
 
@@ -2043,7 +2227,7 @@ local function note_ver(name, ver)
     if m and ver then m.ver = ver; end
 end
 
-local function on_reg(id, name, part, body, ver)
+local function on_reg(id, name, part, body, ver, pair)
     local r = raid.get();
     if r == nil or (r.id ~= id and id ~= '*') then return; end
     name = cap(name);
@@ -2060,7 +2244,8 @@ local function on_reg(id, name, part, body, ver)
         acc.gear[j] = gear[j];
     end
     if #acc.jobs == 0 then return; end
-    raid.register(name, store.copy(acc.jobs), 'addon', true, store.copy(acc.subs), store.copy(acc.gear));
+    -- pair: '' = no main / alt; no field at all (an older copy) = keep what is known (the leader may have linked them)
+    raid.register(name, store.copy(acc.jobs), 'addon', true, store.copy(acc.subs), store.copy(acc.gear), pair);
     local m = r.roster[name];
     if m then m.ver = ver or '1.0.0'; store.save(); end   -- no version field: a copy from before 1.1.0
     local sv = raid.saved()[name];
@@ -2275,7 +2460,7 @@ handle_text = function (message)
     elseif kind == 'REG' then
         -- from a tell ("Name>> ...") or party chat ("(Name) ..."), and only for the sender themself
         local from = line:match('(%a+)>>') or line:match('%((%a+)%)');
-        if from and cap(from) == cap(f[2]) then on_reg(f[1], f[2], f[3], body, ver_of(f[4])); end
+        if from and cap(from) == cap(f[2]) then on_reg(f[1], f[2], f[3], body, ver_of(f[4]), f[5]); end
         return hide;
     elseif kind == 'ACK' then
         if line:match('(%a+)>>') then on_ack(f[1], f[2], ver_of(f[3])); end
@@ -2305,14 +2490,25 @@ end
 -- Once a second: noticing an alliance being joined
 --------------------------------------------------------------------------------
 local was_ally = nil;
+local ally_seen = 0;   -- os.time() you were last seen in an alliance
+local JOIN_GAP = 120;  -- out of any alliance this long (seconds) before being in one counts as joining:
+                       -- while you zone, the other parties drop out for a moment and come back
 function raid.watch()
     if store.me == nil then return; end
     local now = raid.in_alliance();
-    if was_ally == false and now and store.me.cfg.check_join and raid.pending == nil then
+    if was_ally == false and now and store.me.cfg.check_join and raid.pending == nil
+        and os.time() - ally_seen >= JOIN_GAP then
+        -- jobs already sent, or an assignment, in the last 3 hours: this raid has them, no need to ask
         local m = raid.mine();
-        raid.pending = { join = true, id = m and m.id, leader = m and m.leader, fight = m and m.fight };
-        if raid.events.on_poll then raid.events.on_poll(raid.pending); end
+        local last = rawget(store.me, 'last_reply');
+        local recent = (type(last) == 'table' and os.time() - (tonumber(rawget(last, 't')) or 0) < 3 * 3600)
+            or (m ~= nil and os.time() - (tonumber(rawget(m, 't')) or 0) < 3 * 3600);
+        if not recent then
+            raid.pending = { join = true, id = m and m.id, leader = m and m.leader, fight = m and m.fight };
+            if raid.events.on_poll then raid.events.on_poll(raid.pending); end
+        end
     end
+    if now then ally_seen = os.time(); end
     was_ally = now;
 end
 

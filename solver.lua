@@ -13,6 +13,8 @@ local solver = {};
 local INF_PAIR = 1000000;   -- member can't play the slot
 local LEAVE    = 1000;      -- a slot left open / a member left on the bench (each side)
 local NO_SUB   = 60;        -- the slot names a subjob the member did not list for that job
+local SPLIT    = 500;       -- a linked character (main / alt) in another party than the rest of its group:
+                            -- worse than any job preference, but better than leaving a slot open
 
 --[[
 What it costs to put member m in a slot asking for req, and the job they would play. Lower is better:
@@ -131,10 +133,188 @@ function solver.solve(comp, assign, roster)
         end
     end
 
+    out = solver.group_up(out, comp, roster, members, solver.groups(roster));
+    taken = {};
+    for _, party in ipairs(out) do for _, c in ipairs(party) do if c.name ~= '' then taken[c.name] = true; end end end
+
     local bench = {};
     for name, r in pairs(roster) do if not taken[name] and not r.out then bench[#bench + 1] = name; end end
     table.sort(bench);
     return out, bench;
+end
+
+--------------------------------------------------------------------------------
+-- Linked characters: one player's main and alt(s) want the same party.
+--------------------------------------------------------------------------------
+
+--- The groups of linked characters in a roster (members whose .pair names another member): { { names } }.
+function solver.groups(roster)
+    local parent = {};
+    local function find(x)
+        while parent[x] ~= x do x = parent[x]; end
+        return x;
+    end
+    for name, m in pairs(roster) do
+        local other = type(m) == 'table' and rawget(m, 'pair') or nil;
+        if type(other) == 'string' and other ~= '' and other ~= name and rawget(roster, other) ~= nil then
+            parent[name] = parent[name] or name;
+            parent[other] = parent[other] or other;
+            local a, b = find(name), find(other);
+            if a ~= b then parent[a] = b; end
+        end
+    end
+    local by = {};
+    for name in pairs(parent) do
+        local root = find(name);
+        by[root] = by[root] or {};
+        table.insert(by[root], name);
+    end
+    local out = {};
+    for _, g in pairs(by) do
+        if #g >= 2 then table.sort(g); out[#out + 1] = g; end
+    end
+    table.sort(out, function (a, b) return a[1] < b[1]; end);
+    return out;
+end
+
+--- Every ordered pick of k different items from list: fn(pick) (pick is reused: copy what you keep).
+local function picks(list, k, fn)
+    local used, pick = {}, {};
+    local function step(d)
+        if d > k then fn(pick); return; end
+        for i = 1, #list do
+            if not used[i] then
+                used[i] = true;
+                pick[d] = list[i];
+                step(d + 1);
+                used[i] = false;
+            end
+        end
+    end
+    step(1);
+end
+
+local function cell_for(comp, p, s, name, roster)
+    local req = comp[p].slots[s] or '';
+    local m = roster[name];
+    local _, job = solver.cost(req, m);
+    local _, want = data.split_req(req);
+    return { name = name, job = job, sub = data.pick_sub(m, job, want), lock = false };
+end
+
+local function copy_grid(g)
+    local out = {};
+    for p, party in ipairs(g) do
+        out[p] = {};
+        for s, c in ipairs(party) do out[p][s] = c; end
+    end
+    return out;
+end
+
+--- What a whole grid costs: each filled slot's cost, each open slot and benched member LEAVE, and SPLIT
+--- for each linked character away from the biggest part of its group.
+local function score(g, comp, roster, members, groups)
+    local total, at = 0, {};
+    for p, party in ipairs(comp) do
+        for s = 1, #party.slots do
+            local req, c = party.slots[s] or '', g[p][s];
+            if c.name ~= '' then
+                at[c.name] = p;
+                if not c.lock and req ~= '' then total = total + (solver.cost(req, roster[c.name]) or INF_PAIR); end
+            elseif req ~= '' then
+                total = total + LEAVE;
+            end
+        end
+    end
+    for _, n in ipairs(members) do if at[n] == nil then total = total + LEAVE; end end
+    for _, grp in ipairs(groups) do
+        local count, placed, most = {}, 0, 0;
+        for _, n in ipairs(grp) do
+            local p = at[n];
+            if p then
+                placed = placed + 1;
+                count[p] = (count[p] or 0) + 1;
+                if count[p] > most then most = count[p]; end
+            end
+        end
+        total = total + SPLIT * (placed - most);
+    end
+    return total;
+end
+
+--[[
+Moves linked characters into one party when the fill split them. For each group and each party it
+tries every way to move the group's other members into that party's slots they can play; whoever
+they push out takes one of the slots they left (if they can play it) or goes to the bench. The
+cheapest grid wins, so job preferences still decide who plays what. Locked members stay put.
+--]]
+function solver.group_up(out, comp, roster, members, groups)
+    if #groups == 0 or #comp < 2 then return out; end
+    local best = score(out, comp, roster, members, groups);
+    for _ = 1, 3 do
+        local better = false;
+        for _, grp in ipairs(groups) do
+            local in_grp, where = {}, {};
+            for _, n in ipairs(grp) do in_grp[n] = true; end
+            for p, party in ipairs(out) do
+                for s, c in ipairs(party) do if c.name ~= '' then where[c.name] = { p, s }; end end
+            end
+            local keep = nil;
+            for p = 1, #comp do
+                local ok, movers = true, {};
+                for _, n in ipairs(grp) do
+                    local w = where[n];
+                    if w and w[1] ~= p then
+                        if out[w[1]][w[2]].lock then ok = false; break; end
+                        movers[#movers + 1] = n;
+                    end
+                end
+                local open = {};
+                if ok and #movers > 0 and #movers <= 3 then
+                    for s = 1, #comp[p].slots do
+                        local c = out[p][s];
+                        if not c.lock and (comp[p].slots[s] or '') ~= '' and not in_grp[c.name] then open[#open + 1] = s; end
+                    end
+                end
+                if ok and #movers > 0 and #movers <= 3 and #open >= #movers then
+                    picks(open, #movers, function (to)
+                        for i, n in ipairs(movers) do
+                            if solver.cost(comp[p].slots[to[i]], roster[n]) == nil then return; end
+                        end
+                        local g = copy_grid(out);
+                        local freed, pushed = {}, {};
+                        for i, n in ipairs(movers) do
+                            local w = where[n];
+                            g[w[1]][w[2]] = { name = '', job = '', sub = '', lock = false };
+                            freed[#freed + 1] = w;
+                            local occ = out[p][to[i]].name;
+                            if occ ~= '' then pushed[#pushed + 1] = occ; end
+                            g[p][to[i]] = cell_for(comp, p, to[i], n, roster);
+                        end
+                        -- the pushed-out members: a freed slot each, or the bench (false)
+                        local spots = {};
+                        for _, f in ipairs(freed) do spots[#spots + 1] = f; end
+                        for _ = 1, #pushed do spots[#spots + 1] = false; end
+                        picks(spots, #pushed, function (dest)
+                            local g2 = (#pushed > 0) and copy_grid(g) or g;
+                            for i, n in ipairs(pushed) do
+                                local f = dest[i];
+                                if f then
+                                    if solver.cost(comp[f[1]].slots[f[2]] or '', roster[n]) == nil then return; end
+                                    g2[f[1]][f[2]] = cell_for(comp, f[1], f[2], n, roster);
+                                end
+                            end
+                            local sc = score(g2, comp, roster, members, groups);
+                            if sc < best then best, keep = sc, g2; end
+                        end);
+                    end);
+                end
+            end
+            if keep then out = keep; better = true; end
+        end
+        if not better then break; end
+    end
+    return out;
 end
 
 return solver;

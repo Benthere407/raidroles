@@ -8,7 +8,7 @@ Job sign-up and party assignment for alliance and party events, in Vanacore-styl
   let the addon auto-assign (or place people by hand), and post the result to chat and by tell.
 
     /addon load raidroles
-    /roles            open the window      (/raid and /raidroles work too; /rr stays your Reraise alias)
+    /roles            open the window      (/rr, /raid and /raidroles work too)
 
 ## Members
 
@@ -16,9 +16,14 @@ Job sign-up and party assignment for alliance and party events, in Vanacore-styl
    For each job in **Your Order**, rate your gear (**BIS**, **GOOD**, **TEMU**) and click its subjob button to pick
    up to **5 subjobs** you can use on that job (clicking the job's drop-down opens them too; **Clear all** empties them).
    **Job set** (top of the page): type a name and **Save** to keep this whole setup; load one back from the drop-down.
+   **Main / alt**: type your other character (your main, or your alt). It goes with your jobs, and the leader's
+   auto-assign puts the two of you in the **same party**, each on the job that suits it best by your preferences
+   and gear (setting it on one character is enough). It only splits you when no party has room for both of you.
 2. When a leader runs a raid check, a small window shows your saved jobs: **Send these** or **Edit my jobs**.
    Settings can make this automatic, or ignore checks.
-3. When you join an alliance, the same window asks you to check your jobs are still right.
+3. When you join an alliance, the same window asks you to check your jobs are still right (not when you only zoned,
+   and not if you sent your jobs or got an assignment in the last 3 hours). Settings > "On joining an alliance, ask
+   me to check my jobs" turns it off.
    **Send to** picks who gets them: the leader is filled in, or type a name, or **Pick from party** to choose anyone
    in your party or alliance. The button then reads **Looks good - send to Name**.
    After sending, the window shows each tell going out, then waits for the leader's addon to confirm it got them
@@ -66,6 +71,9 @@ Job sign-up and party assignment for alliance and party events, in Vanacore-styl
    **Unassigned Role** lists everyone registered with no slot: send them **To standby** or **Sit out**.
 4. **Roll Call**: everyone registered or in the alliance: who registered (addon, tell, by hand) and who has not.
    **Nudge** tells the ones who have not. Sit someone out, add someone by hand, or re-send an assignment.
+   Linked main / alt characters show **&** by the name; pick someone and use **Same party as** to link them
+   yourself (for players without the addon), or empty it and **Set** to unlink. If the board has linked
+   characters in different parties, a gold **Main / alt split** box on the Raid Board says who and where.
    **Send to** (beside **Roll call**) picks where the raid check goes: any one or more of **Party/Alliance**,
    **Linkshell**, **Linkshell 2** and **Tell list** (click each to turn it on or off; the ones on show a **+**).
    Each channel gets one line, and the tell list a tell to each checked name on it (one every 2.5 s). The tells are not
@@ -110,7 +118,14 @@ Job sign-up and party assignment for alliance and party events, in Vanacore-styl
    **online, no party** or **offline**. **Invite** and **Invite all** check again first: anyone in a party gets the
    leave-party tell instead, offline players are skipped, the rest are invited (if the look-up fails, they are
    invited anyway). `/roles sea <name>` shows one look-up in chat. The mark follows the person; it clears if they leave that party.
-7. **Ending a raid**: **End raid** on the Raid Board asks **End and tell members** (each signed-up member gets a
+7. **Lineups**: once the board is how you want it, **Lineups** (top right of the Raid Board) > **Save board** keeps
+   it with the fight (name it, or leave it empty for today's date): the parties and their slot jobs, and who plays
+   what. Another night, start that fight and **Load** a lineup: everyone goes back in their slot and job, locked
+   (auto-assign leaves them). People not signed up yet are signed up with the jobs they had then (a raid check
+   updates them); **Signed-up only** places just the people already signed up and leaves the other slots open.
+   Saving with the same name replaces that lineup; **x** deletes one. Lineups live in `fights.json`, so every
+   character on this PC sees them; the fight must be saved on Fights.
+8. **Ending a raid**: **End raid** on the Raid Board asks **End and tell members** (each signed-up member gets a
    tell that clears their assignment pop-up, My Assignment and raid check) or **End quietly** (only your side).
    Either way your own assignment of that raid goes too. `/roles end` tells the members (with no raid running, it
    clears your saved assignment instead). An assignment left over from an old raid has a **Clear** button on My Assignment.
@@ -174,7 +189,7 @@ Everything goes through ordinary chat, so it needs no server support and works f
 | From | To | How |
 |---|---|---|
 | Leader | everyone | `[RR:ZRG]` zerg plan, `[RR:POLL:...]` raid check, `[RR:POST]` + `[RR:ASG]` per party + `[RR:SBY]` standby: in party/alliance chat, linkshell or linkshell 2 (Settings) |
-| Member | leader | `[RR:REG]` jobs, `[RR:ACK]` ready: by tell (hidden from the chat log) |
+| Member | leader | `[RR:REG]` jobs (and, since 1.4.1, your main / alt), `[RR:ACK]` ready: by tell (hidden from the chat log) |
 | Leader | member | `[RR:END]` the raid is over: clear its assignment (1.4.0), `[RR:OUT]` you were taken off the board after the post (1.4.0), `[RR:GOT]` how many of their `[RR:REG]` tells arrived (1.4.0), `[RR:LDR]` who leads their party and who to invite (1.4.0), `[RR:YOU]` their assignment, `[RR:STB]` their standby number, and nudges: by tell |
 | No-addon player | leader | `!rr WHM.B/SCH/RDM BLM.G/WHM` to sign up (.B .G .T = BIS GOOD TEMU, subjobs after slashes), `!rr` for their assignment, `!rr help` for the format (the leader's addon answers by tell: a chat bot). All of these also work in party chat. |
 

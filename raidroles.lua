@@ -1,6 +1,6 @@
 addon.name    = 'raidroles';
 addon.author  = 'Benthere';
-addon.version = '1.4.0';   -- keep in step with data.VERSION
+addon.version = '1.4.1';   -- keep in step with data.VERSION
 addon.desc    = 'Raid / alliance job sign-up and party assignment: members register the jobs they can play, leaders build the parties and post them.';
 
 require('common');
@@ -67,7 +67,7 @@ ashita.events.register('text_in', 'raidroles_text_in', function (e)
 end);
 
 local function help()
-    raid.say('/roles (or /raid, /raidroles)  - open the window.   /roles jobs WHM.B/SCH/RDM BLM/WHM  - jobs best first, .B/.G/.T gear, /subjobs.   /roles reply  - answer the raid check.   /roles confirm  - open the raid check window (send your jobs).   /roles me  - your assignment (opens its window).');
+    raid.say('/roles (or /rr, /raid, /raidroles)  - open the window.   /roles jobs WHM.B/SCH/RDM BLM/WHM  - jobs best first, .B/.G/.T gear, /subjobs.   /roles reply  - answer the raid check.   /roles confirm  - open the raid check window (send your jobs).   /roles me  - your assignment (opens its window).');
     raid.say('Leader: /roles fight <name>, /roles check, /roles auto, /roles post, /roles nudge, /roles add <name> <jobs>, /roles board, /roles roll, /roles sea <name> (search server look-up).');
     raid.say('Pop Rolls: /pops (or /roles pops)  - open.   /pops start [sec] | stop | cancel | call | next | back | post [p|l|l2|s|sh] | each <n> | count <name> <n> | add <name> [roll] [spot] | remove <name> | move <name> <spot> | sort | reset | clear | history | dice [show|hide|open|close]');
 end
@@ -138,7 +138,8 @@ ashita.events.register('command', 'raidroles_command', function (e)
     local args = e.command:args();
     if #args == 0 then return; end
     local c = args[1]:lower();
-    if c ~= '/roles' and c ~= '/raidroles' and c ~= '/raid' and c ~= '/pops' then return; end   -- (/rr is the Reraise alias)
+    if c == '/rr' then c = '/roles'; end   -- /rr: a short way to the same commands
+    if c ~= '/roles' and c ~= '/raidroles' and c ~= '/raid' and c ~= '/pops' then return; end
     e.blocked = true;
     if not try_ready() then raid.warn('Not logged in yet.'); return; end
 
