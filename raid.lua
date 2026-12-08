@@ -1539,6 +1539,24 @@ local snapshot;   -- (below, with the changes since the post; the post takes one
 local own_assignment;   -- (below: the leader's own assignment, straight from the board)
 local assignment_came;  -- (below, with the member's side: an assignment arrived)
 
+--- The Unassigned line(s) of a post: '[RR:UNA:<id>] Unassigned: A, B' (continued as :+). With nobody
+--- unassigned, one empty line (members clear their list).
+local function una_lines(r, un)
+    local lines = {};
+    local cur = ('[RR:UNA:%s] Unassigned:'):format(r.id);
+    for i, name in ipairs(un) do
+        local add = (i == 1 and ' ' or ', ') .. name;
+        if #cur + #add > 100 then
+            lines[#lines + 1] = cur;
+            cur = ('[RR:UNA:%s:+]'):format(r.id);
+            add = ' ' .. name;
+        end
+        cur = cur .. add;
+    end
+    lines[#lines + 1] = cur;
+    return lines;
+end
+
 --- The chat lines of a post (the same for every channel).
 local function post_lines(r)
     local lines = {};
@@ -1573,17 +1591,7 @@ local function post_lines(r)
         for _, line in ipairs(party_lines(r, OA)) do out(line); end
     end
     if #un > 0 then
-        local cur = ('[RR:UNA:%s] Unassigned:'):format(r.id);
-        for i, name in ipairs(un) do
-            local add = (i == 1 and ' ' or ', ') .. name;
-            if #cur + #add > 100 then
-                out(cur);
-                cur = ('[RR:UNA:%s:+]'):format(r.id);
-                add = ' ' .. name;
-            end
-            cur = cur .. add;
-        end
-        out(cur);
+        for _, line in ipairs(una_lines(r, un)) do out(line); end
     end
     return lines;
 end
@@ -1771,13 +1779,48 @@ own_assignment = function (r)
     if raid.events.on_assigned then raid.events.on_assigned(m); end
 end
 
+--- The chat lines Post changes sends: the [RR:ASG] lines of each party that changed, then Unassigned, so
+--- members' copy of the whole board (and a party leader's invite list) stays the same as the leader's.
+--- No [RR:POST] line: that would start a fresh assignment on the members' side.
+local function change_lines(r, parties)
+    local lines = {};
+    for p = 1, data.LAST do
+        if parties[p] then
+            for _, line in ipairs(party_lines(r, p)) do lines[#lines + 1] = line; end
+        end
+    end
+    if next(parties) ~= nil then
+        for _, line in ipairs(una_lines(r, raid.unassigned())) do lines[#lines + 1] = line; end
+    end
+    return lines;
+end
+
+--- What Post changes sends to chat: the channel names and how many lines each.
+function raid.change_plan()
+    local r = raid.get();
+    if r == nil then return {}, 0; end
+    local _, parties = raid.changes();
+    local set, chans = raid.post_set(), {};
+    for _, k in ipairs(POST_KEYS) do if set[k] and CHANNEL_CMD[k] then chans[#chans + 1] = CHANNEL_NAME[k]; end end
+    return chans, #change_lines(r, parties);
+end
+
 --- Tells only the people a change touched: their new assignment (or that they are off the board),
---- and the party leader tells of the parties touched. Returns how many people.
+--- and the party leader tells of the parties touched. The parties that changed are sent again to the
+--- post's channels too (members keep a copy of the whole board). Returns how many people.
 function raid.post_changes()
     local r = raid.get();
     if r == nil then return 0; end
     local ch, parties = raid.changes();
     if #ch == 0 then return 0; end
+    local set = raid.post_set();
+    local lines = change_lines(r, parties);
+    for _, k in ipairs(POST_KEYS) do
+        if set[k] and CHANNEL_CMD[k] then
+            if k == 'p' then check_reach('p'); end
+            for _, line in ipairs(lines) do send(CHANNEL_CMD[k] .. ' ' .. line); end
+        end
+    end
     local leaders = {};
     for p in pairs(parties) do leaders[p] = true; end
     for _, c in ipairs(ch) do
@@ -2114,6 +2157,7 @@ local function on_asg(id, pnum, cont, body)
     end
     local rest = body;
     if not cont then
+        m.board_stale = nil;   -- a fresh copy of a party: the board is current again
         local label, after = body:match('^%s*([^:]*):(.*)$');
         if label then party.label, rest = label, after; end
     end
@@ -2181,6 +2225,59 @@ local function on_una(id, cont, body)
     store.save();
 end
 
+--- Everyone named in my copy of the whole board.
+local function party_names_in(m)
+    local out = {};
+    for _, party in pairs(type(m.parties) == 'table' and m.parties or {}) do
+        for _, x in ipairs(type(party) == 'table' and type(party.members) == 'table' and party.members or {}) do
+            if type(x) == 'table' and (x.name or '') ~= '' then out[#out + 1] = x.name; end
+        end
+    end
+    return out;
+end
+
+--- A YOU / STB tell said where I am now: make my own line in the copy of the whole board agree (taken
+--- out of other parties, put in this one). When it did not agree, the leader changed the board without
+--- sending it to chat again (an older leader's Post changes), so the rest of the copy may be old too.
+local function fix_own_entry(m, p, job, sub, n)
+    local me = raid.my_name();
+    if me == nil or p == nil then return; end
+    if type(m.parties) ~= 'table' then m.parties = {}; end
+    local key, found, stale = tostring(p), false, false;
+    for k, party in pairs(m.parties) do
+        local list = type(party) == 'table' and party.members;
+        if type(list) == 'table' then
+            for i = #list, 1, -1 do
+                local x = list[i];
+                if type(x) == 'table' and x.name == me then
+                    if tostring(k) == key and not found then
+                        found = true;
+                        if (x.job or '') ~= (job or '') or (x.sub or '') ~= (sub or '') then
+                            x.job, x.sub = job or x.job, sub or x.sub;
+                        end
+                    else
+                        table.remove(list, i);
+                        stale = true;
+                    end
+                end
+            end
+        end
+    end
+    if not found then
+        local party = m.parties[key];
+        if type(party) ~= 'table' then
+            party = { label = (p == SB and 'Standby') or m.label or '', members = {} };
+            m.parties[key] = party;
+        end
+        party.members = type(party.members) == 'table' and party.members or {};
+        local at = #party.members + 1;
+        if n and n >= 1 and n < at then at = n; end
+        table.insert(party.members, at, { name = me, job = job or '', sub = sub or '' });
+        stale = true;   -- (only counts when others are in the copy: see below)
+    end
+    if stale and (#party_names_in(m) > 1) then m.board_stale = true; end
+end
+
 local function on_stb(id, leader, n, job, sub, body)
     assignment_came();
     local m = raid.mine();
@@ -2190,6 +2287,7 @@ local function on_stb(id, leader, n, job, sub, body)
     end
     m.standby, m.party, m.unassigned_me = tonumber(n) or 1, nil, nil;
     m.job, m.sub = (job ~= '' and job or nil), sub or '';
+    pcall(fix_own_entry, m, SB, m.job, m.sub, m.standby);
     store.save();
     if raid.events.on_assigned then raid.events.on_assigned(m); end
 end
@@ -2205,6 +2303,7 @@ local function on_you(id, leader, pnum, job, sub, body)
     if pnum == OH then m.label = 'Outside Heal'; end
     if pnum == OA then m.label = 'Outside Add'; end
     m.label = body:match('%((.-)%)') or m.label;
+    pcall(fix_own_entry, m, pnum, job, sub or '');
     store.save();
     if raid.events.on_assigned then raid.events.on_assigned(m); end
 end

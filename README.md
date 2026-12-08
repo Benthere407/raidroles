@@ -104,7 +104,9 @@ Job sign-up and party assignment for alliance and party events, in Vanacore-styl
    After the post, a box beside the raid check buttons says **Posted: no changes since**, or turns red with
    **Changed since posted: N** when the board changed (someone moved, a new job or subjob, taken off, a new party
    leader; hover it for the list). **Post changes** then tells only those people their new assignment (someone
-   taken off is told so) and re-sends the party leader tells of the parties that changed: nothing goes to chat.
+   taken off is told so), re-sends the party leader tells of the parties that changed, and (since 1.4.3) sends
+   just the changed parties to the post's channels again, so every member's copy of the whole board and each party
+   leader's invite list match the board.
    **Post assignments** still sends the whole board. **Roll call** (Roll Call), **Raid check ALL** and **Post assignments**
    first open a small window showing where it goes and who gets a tell (names, and about how long the tells take):
    **Send** or **Cancel**. (`/roles check` and `/roles post` send straight away.)

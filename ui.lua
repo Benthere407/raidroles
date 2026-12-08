@@ -167,7 +167,8 @@ local function send_confirm_popup()
         elseif confirm_kind == 'changes' then
             local ch = raid.changes();
             if #ch == 0 then imgui.CloseCurrentPopup(); return; end
-            imgui.TextColored(C.text, ('Post the changes? %d %s told by tell (nothing in chat):'):format(#ch, #ch == 1 and 'person is' or 'people are'));
+            local chans, nlines = raid.change_plan();
+            imgui.TextColored(C.text, ('Post the changes? %d %s told by tell:'):format(#ch, #ch == 1 and 'person is' or 'people are'));
             imgui.Dummy({ 1, z(4) });
             local shown = 0;
             for _, c in ipairs(ch) do
@@ -178,6 +179,10 @@ local function send_confirm_popup()
                 wrapped(C.dim, c.what .. (c.me and '  (you: your own pop-up updates, no tell)' or ''));
             end
             imgui.TextColored(C.mute, ('About %d s, plus the party leader tells of the parties that changed.'):format(math.ceil(#ch * gap)));
+            if #chans > 0 and nlines > 0 then
+                wrapped(C.dim, ('Chat: the parties that changed, again to %s (%d line%s each), so the board copy of every member stays right.')
+                    :format(table.concat(chans, ', '), nlines, nlines == 1 and '' or 's'));
+            end
             ok_label, go = 'Post changes', raid.post_changes;
         else
             local plan = raid.post_plan();
@@ -712,13 +717,20 @@ local function my_party_lead(m)
     end
     local members = {};
     local party = m.party and m.parties and m.parties[tostring(m.party)];
+    -- the leader's [RR:LDR] invite list for this party is the newest word on who is in it (a party that
+    -- changed after the post is not always sent to chat again); jobs come from the board copy
+    if type(m.invite) == 'table' and #m.invite > 0 and (m.lead_party == nil or m.lead_party == m.party) then
+        local jobs = {};
+        for _, x in ipairs(party and party.members or {}) do if (x.name or '') ~= '' then jobs[x.name] = x; end end
+        for _, n in ipairs(m.invite) do
+            if n ~= me then members[#members + 1] = jobs[n] or { name = n, job = '', sub = '' }; end
+        end
+        return lead, members;
+    end
     if party then
         for _, x in ipairs(party.members or {}) do
             if (x.name or '') ~= '' and x.name ~= me then members[#members + 1] = x; end
         end
-    end
-    if #members == 0 and type(m.invite) == 'table' then
-        for _, n in ipairs(m.invite) do members[#members + 1] = { name = n, job = '', sub = '' }; end
     end
     return lead, members;
 end
@@ -861,6 +873,9 @@ local function page_mine()
     -- the raid two sections to a row, as on the Raid Board:
     -- Party 1 | Party 2, Party 3 | Outside Heal, Standby | Outside Add, then Unassigned
     local parties = m.parties or {};
+    if rawget(m, 'board_stale') then
+        vc.note('The leader changed the board after posting it, and only the people moved were told. Your own line is current; the other names below may be out of date until the leader posts again.');
+    end
     local gap = z(14);
     local colw = math.floor((vc.avail_w() - gap) / 2);
     local lh = z(20);
@@ -1316,7 +1331,7 @@ local function page_board()
         tip('Not sent yet:\n' .. table.concat(lines, '\n'));
         imgui.SameLine();
         if vc.button(('Post changes (%d)##postchg'):format(#changes), 'primary') then ask_send('changes'); end
-        tip('Tells only these people their new assignment (and the party leader tells of the parties that changed); you confirm first');
+        tip('Tells these people their new assignment (and the party leader tells of the parties that changed), and sends the changed parties to chat again; you confirm first');
     end
 
     -- main / alt kept apart (placed by hand, or auto-assign found no way to group them)
